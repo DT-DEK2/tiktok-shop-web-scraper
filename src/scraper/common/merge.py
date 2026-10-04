@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from src.scraper.storage import (
+from src.scraper.common.storage import (
     merge_manifest_path,
     merge_part_path,
     raw_dir,

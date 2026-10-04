@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from src.scraper.pipeline import run_scrape
-from src.scraper.reviews import ReviewsBlockedError
-from src.scraper.storage import (
+from src.scraper.common.pipeline import run_scrape
+from src.scraper.common.storage import (
     raw_path,
     reviews_path,
     save_json_atomic,
     week_partition,
 )
+from src.scraper.review.reviews import ReviewsBlockedError
 
 
 if TYPE_CHECKING:

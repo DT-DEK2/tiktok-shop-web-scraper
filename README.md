@@ -25,8 +25,9 @@ settings/.env -> CDPBrowser -> AsyncTransport (local proxy, adds upstream auth)
 - `src/utils/browser/` - launch Chrome, CDP client, event listeners, DOM helpers.
 - `src/utils/proxy/` - local HTTP/SOCKS5 proxy that forwards HTTP CONNECT / plain
   HTTP to an upstream proxy with `Proxy-Authorization` (or SOCKS5 user/pass).
-- `src/scraper/` - PDP parser (pure), product and review scrapers, network
-  capture, pipeline/storage, merge + R2 publish.
+- `src/scraper/` - `common/` (captcha, capture, storage, merge, pipeline,
+  live session), `product/` (parser, PDP scraper, task configs), `review/`
+  (background comment scraper).
 - `configs/product_ids.yaml` - product ids to process (YAML fallback).
 - `configs/product/` - product configs mirrored from R2 (`--config-r2`; gitignored).
 - `notebooks/login.ipynb` - keeps a logged-in Chrome alive; CLI runs attach to

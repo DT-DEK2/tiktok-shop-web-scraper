@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import main as main_module
 
-from src.scraper.live_session import LiveBrowser
+from src.scraper.common.live_session import LiveBrowser
 
 
 def _live(monkeypatch) -> None:

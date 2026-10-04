@@ -16,7 +16,7 @@ POST /api/shop/pdp_h5/get_product_reviews
 
 - Same-origin call from a `shop.tiktok.com` tab. No msToken/X-Bogus/X-Tts-Oec-Bsid.
 - The app patches `window.fetch` (it hides the `Response`), so use **XMLHttpRequest**
-  (same pattern as `_FETCH_PDP_JS` in `src/scraper/product.py`).
+  (same pattern as `_FETCH_PDP_JS` in `src/scraper/product/product.py`).
 - Request body:
 
 ```json
@@ -69,7 +69,7 @@ Verified live:
 Risk-control behavior already observed:
 
 - Captcha `#captcha-verify-image`: the existing solver
-  (`src/scraper/captcha.py`, `ensure_no_captcha`) solves it over CDP.
+  (`src/scraper/common/captcha.py`, `ensure_no_captcha`) solves it over CDP.
 - `code:100000` (HTTP 200) appeared after about 4-5 consecutive review requests
   and persisted (throttle/soft-block). An invalid product id returns the same code.
 - A fresh profile hits `waf_force_login`; a profile with a live session
@@ -192,7 +192,7 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 
 ## Design
 
-### `src/scraper/reviews.py` (new)
+### `src/scraper/review/reviews.py` (new)
 
 - `REVIEWS_API_PATH = "/api/shop/pdp_h5/get_product_reviews"`.
 - `REVIEWS_XHR_JS`: XHR helper following `_FETCH_PDP_JS` (arguments =
@@ -204,7 +204,7 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
     `CaptchaDetectedError` and `LoginRequiredError` from `product.py`.
   - PDP tab management and captcha guard, same conventions as `ProductScraper`.
 
-### `pipeline.py` and `storage.py`
+### `common/pipeline.py` and `common/storage.py`
 
 - `reviews_path(data_dir, product_id, partition)` ->
   `data/raw/review/<week>/<pid>.json`, written with `save_json_atomic` by the
@@ -230,11 +230,11 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 
 ### Tests (offline, `tmp_path`, never `data/`)
 
-- `tests/test_reviews.py` with a `FakeBrowser` (like `tests/test_product_fetch.py`):
+- `tests/review/test_reviews.py` with a `FakeBrowser` (like `tests/product/test_product_fetch.py`):
   pagination stops on `has_more`; dedupe by `review_id`; watermark stop;
   `code:100000` backoff/blocked; captcha guard; XHR JS receives `arguments`.
-- `tests/test_storage.py`: task-aware paths (`reviews_path`, `merge_dir`).
-- `tests/test_pipeline_reviews.py`: product + reviews flow, `--no-reviews`,
+- `tests/common/test_storage.py`: task-aware paths (`reviews_path`, `merge_dir`).
+- `tests/common/test_pipeline_reviews.py`: product + reviews flow, `--no-reviews`,
   review block stops the batch.
 - `tests/test_main_reviews.py`: the new CLI flags.
 

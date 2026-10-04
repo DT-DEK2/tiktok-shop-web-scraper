@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 
-from src.scraper.product_config import (
+from src.scraper.product.product_config import (
     ProductConfigError,
     extract_product_id,
     fetch_product_config,

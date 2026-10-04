@@ -32,14 +32,14 @@ if str(REPO_ROOT) not in sys.path:
 import duckdb  # noqa: E402
 import yaml  # noqa: E402
 
-from src.scraper.product_config import (  # noqa: E402
+from src.scraper.common.storage import save_text_atomic  # noqa: E402
+from src.scraper.product.product_config import (  # noqa: E402
     CONFIG_DIR,
     CONFIG_SUFFIX,
     NAME_RE,
     ProductConfigError,
     load_product_config,
 )
-from src.scraper.storage import save_text_atomic  # noqa: E402
 from src.settings import settings  # noqa: E402
 from src.utils.r2 import (  # noqa: E402
     R2Error,

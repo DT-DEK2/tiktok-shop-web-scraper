@@ -8,13 +8,13 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from src.scraper.product import CaptchaDetectedError, build_product_url
-from src.scraper.reviews import (
+from src.scraper.common.storage import reviews_path, save_json_atomic
+from src.scraper.product.product import CaptchaDetectedError, build_product_url
+from src.scraper.review.reviews import (
     REVIEWS_API_PATH,
     ReviewScraper,
     ReviewsBlockedError,
 )
-from src.scraper.storage import reviews_path, save_json_atomic
 
 
 if TYPE_CHECKING:
@@ -209,7 +209,7 @@ def test_an_unsolved_captcha_stops_the_batch(
     )
     scraper = _scraper(browser, tmp_path)
     monkeypatch.setattr(
-        "src.scraper.reviews.ensure_no_captcha",
+        "src.scraper.review.reviews.ensure_no_captcha",
         lambda browser, max_attempts: {"solved": False, "reason": "no match"},
     )
 
@@ -230,7 +230,7 @@ def test_a_solved_captcha_runs_the_review_pass(
         browser.captcha = False
         return {"solved": True, "reason": "ok"}
 
-    monkeypatch.setattr("src.scraper.reviews.ensure_no_captcha", fake_solve)
+    monkeypatch.setattr("src.scraper.review.reviews.ensure_no_captcha", fake_solve)
     scraper = _scraper(browser, tmp_path)
 
     bundle = scraper.scrape_all("111")

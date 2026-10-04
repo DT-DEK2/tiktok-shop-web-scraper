@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from src.scraper.parser import ProductParseError
-from src.scraper.product import (
+from src.scraper.product.parser import ProductParseError
+from src.scraper.product.product import (
     PDP_API_PATH,
     CaptchaDetectedError,
     LoginRequiredError,
@@ -179,7 +179,7 @@ def test_fetch_stops_when_the_captcha_cannot_be_solved(monkeypatch) -> None:
     browser = FakeBrowser(captcha=True)
     scraper = ProductScraper(browser)  # type: ignore[arg-type]
     monkeypatch.setattr(
-        "src.scraper.product.ensure_no_captcha",
+        "src.scraper.product.product.ensure_no_captcha",
         lambda browser, max_attempts: {"solved": False, "reason": "no match"},
     )
 

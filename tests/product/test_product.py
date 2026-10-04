@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from src.scraper.product import _READ_ROUTER_DATA_JS, build_product_url, is_login_wall
+from src.scraper.product.product import (
+    _READ_ROUTER_DATA_JS,
+    build_product_url,
+    is_login_wall,
+)
 
 
 def test_build_product_url() -> None:

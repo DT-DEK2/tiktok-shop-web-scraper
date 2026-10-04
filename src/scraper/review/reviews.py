@@ -26,16 +26,16 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from src.scraper.captcha import ensure_no_captcha
-from src.scraper.parser import ProductParseError
-from src.scraper.product import (
+from src.scraper.common.captcha import ensure_no_captcha
+from src.scraper.common.storage import reviews_path, save_json_atomic, week_partition
+from src.scraper.product.parser import ProductParseError
+from src.scraper.product.product import (
     CAPTCHA_SELECTOR,
     CaptchaDetectedError,
     LoginRequiredError,
     build_product_url,
     is_login_wall,
 )
-from src.scraper.storage import reviews_path, save_json_atomic, week_partition
 from src.utils.browser.errors import ChromeError
 
 
