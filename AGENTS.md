@@ -27,6 +27,8 @@ scrape product data, including **all product comments/reviews**. Owner constrain
 - `configs/product_ids.yaml` -> input ids (YAML fallback). `configs/product/` ->
   product configs mirrored from R2 at runtime (gitignored, ADR-009).
   `scripts/build_product_config.py` -> publishes a config from silver to R2.
+  `scripts/ops/` -> bulk job runners (product/review) over a frozen shared
+  source (`build_job_source.py`, `job_product.sh`, `job_review.sh`).
   `notebooks/login.ipynb` -> keeps a logged-in Chrome alive; CLI runs attach to
   it (ADR-011). `tests/` -> offline pytest suite.
 

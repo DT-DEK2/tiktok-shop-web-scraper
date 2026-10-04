@@ -124,6 +124,25 @@ A TikTok throttle (`code: 100000`) is retried with exponential backoff and then
 stops the batch instead of burning the session (`REVIEW_*` settings in
 `.env.example`); an unsolved captcha stops the batch too.
 
+### Bulk jobs (product + review)
+
+The two jobs share one frozen source but run as separate, resumable commands:
+
+```bash
+# Freeze the first 500 ids of the mirrored config (configs/product/ids_500.yaml)
+uv run python scripts/ops/build_job_source.py --config web_v1 --count 500
+
+# Job 1: product payloads only (retries a blocked pass after 15 minutes)
+nohup bash scripts/ops/job_product.sh > logs/job_product/nohup.log 2>&1 &
+
+# Job 2: comments only, 25-id chunks; skips chunks already fetched
+nohup bash scripts/ops/job_review.sh > logs/job_review/nohup.log 2>&1 &
+```
+
+`job_review.sh` needs a clean session (ADR-011 notebook or `PROXY_URL`) and runs
+after `job_product.sh` on the same Chrome profile. Both runners are
+parameterised with `SRC`, `LOG`, `SLEEP_BLOCK` and `MAX_PASSES`/`MAX_ROUNDS`.
+
 ### Persistent login session (notebook)
 
 A flagged session is redirected to the forced login wall
