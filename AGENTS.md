@@ -184,9 +184,9 @@ uv run pre-commit run --all-files
 - English only in code, comments, logs, docs and commits; no emoji, ASCII markers
   (`->`, `[OK]`, `[FAIL]`). Reference code is Vietnamese-commented; do not copy that.
 - Never commit on `main`: branch (`feat/`, `fix/`, ...), conventional commits, PR.
-  The repo has **zero commits and no remote**; the initial branch is `master` while the
-  contract expects `main` + PRs - rename and add the remote before the first push.
-  Pre-commit only checks tracked files, so run it after the first commit.
+  `origin` is set and `main` is the base branch; feature work is stacked as
+  `feat/...` branches with PRs. Pre-commit only checks tracked files, so run it
+  after the first commit.
 - Log through `loguru`, config through `Settings`, `pathlib` over `os.path`,
   timezone-aware datetimes. `gitleaks` scans commits; `.env`, `data/`, `browser_data/`
   and proxy credentials stay out of git.
@@ -195,5 +195,15 @@ uv run pre-commit run --all-files
 - In-flight features keep a living doc under `docs/` with their flow diagrams
   (`docs/review-scraping.md` for reviews); update the flow in the same commit
   whenever behavior, layout or commands change.
+- Keep the configuration surface minimal: add a `Settings` field, a CLI flag or
+  a function parameter only when it is truly needed. Prefer a module constant
+  (tests patch it) or a derived value over a new knob, and keep parameters
+  simple: primitive types with sensible defaults, no option bags.
+- Keep the CLI simple: `scrape` and `capture`, with boolean mode flags
+  (`--reviews-only`, `--navigate`, `--no-attach`, ...) that map to a distinct
+  job; add a subcommand only when the job is genuinely separate.
+- Keep functions small and single-purpose, yet able to process every input
+  source (ids file, local config, R2 config, product URL) without per-source
+  parameters: take the source as one simple argument and derive the rest.
 - Live recon helpers on this box: `google-chrome` 154, Node 24 (`tiktok-signer`), and the
   `chrome-devtools` MCP (anti-bot launch args in titkok-research `opencode.jsonc`).
