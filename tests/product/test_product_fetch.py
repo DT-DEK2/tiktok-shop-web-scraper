@@ -196,3 +196,14 @@ def test_navigate_mode_still_returns_the_page_html() -> None:
     assert record["html"] == "<html>product</html>"
     assert record["data"] == dom_payload()
     assert browser.navigations == [build_product_url("111")]
+
+
+def test_fetch_blocks_after_two_verification_codes() -> None:
+    browser = FakeBrowser(fetch_result={"status": 200, "payload": {"code": 10000}})
+    scraper = ProductScraper(browser)  # type: ignore[arg-type]
+
+    with pytest.raises(CaptchaDetectedError, match="verification required"):
+        scraper.scrape("111")
+
+    fetch_calls = [args for _, args in browser.js_calls if args and args[0] == "111"]
+    assert len(fetch_calls) == 2  # one retry, then the batch stops

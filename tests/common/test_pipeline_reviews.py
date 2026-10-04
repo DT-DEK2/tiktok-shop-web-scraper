@@ -34,6 +34,9 @@ class FakeProductScraper:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
+    def url_for(self, product_id: str) -> str:
+        return f"https://shop.tiktok.com/view/product/{product_id}"
+
     def scrape(self, product_id: str) -> dict[str, Any]:
         self.calls.append(product_id)
         return {

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -271,11 +272,14 @@ def cmd_scrape(args: argparse.Namespace) -> int:
             skip_existing=not args.no_skip,
         )
 
-    ok = sum(1 for result in results if result.ok)
+    counts = Counter(
+        result.status or ("ok" if result.ok else "failed") for result in results
+    )
     reviews_ok = sum(1 for result in results if result.reviews_path is not None)
     blocked = any(result.blocked for result in results)
+    summary = ", ".join(f"{name}={count}" for name, count in sorted(counts.items()))
     message = (
-        f"[DONE] {ok}/{len(results)} products scraped, {reviews_ok} review file(s)"
+        f"[DONE] {len(results)} product(s): {summary}; {reviews_ok} review file(s)"
     )
     if blocked:
         message += " (blocked by risk control; rerun later)"
@@ -283,7 +287,9 @@ def cmd_scrape(args: argparse.Namespace) -> int:
 
     if not _merge_batch(no_upload=args.no_upload):
         return 1
-    return 0 if ok == len(results) and not blocked else 1
+    # Terminal failures (deleted/unavailable) are data, not run failures: only
+    # a risk-control block asks for a rerun.
+    return 1 if blocked else 0
 
 
 def cmd_capture(args: argparse.Namespace) -> int:

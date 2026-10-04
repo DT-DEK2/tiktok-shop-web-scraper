@@ -48,6 +48,9 @@ CAPTCHA_SELECTOR = "#captcha-verify-image"
 SSR_DIRECT_MARKER = "__ssrDirect=true"
 PDP_API_PATH = "/api/shop/pdp_h5/page_data?seo_debugger=0"
 SHOP_ORIGIN = "shop.tiktok.com"
+# The page_data envelope gates a risky request behind the verification check:
+# the body is `{"code": 10000}` and the page may show the captcha.
+VERIFICATION_CODE = 10000
 # TikTok redirects a flagged session to the forced login wall after a solve.
 LOGIN_URL_MARKERS = ("waf_force_login", "/login/")
 
@@ -142,6 +145,10 @@ class ProductScraper:
         self.navigate = navigate
         self._captcha_solved = False
 
+    def url_for(self, product_id: str) -> str:
+        """Canonical product URL for this session's region/locale."""
+        return build_product_url(product_id, region=self.region, locale=self.locale)
+
     def scrape(self, product_id: str) -> dict[str, Any]:
         """Return ``{product_id, url, data, html}`` or raise."""
         url = build_product_url(product_id, region=self.region, locale=self.locale)
@@ -160,15 +167,34 @@ class ProductScraper:
 
     def _scrape_fetch(self, product_id: str) -> dict[str, Any]:
         self._ensure_shop_page(product_id)
-        self._guard_captcha(product_id)
-        logger.info(f"[fetch] {product_id}: {PDP_API_PATH}")
-        result = self.browser.run_js(
-            _FETCH_PDP_JS,
-            product_id,
-            PDP_API_PATH,
-            timeout=float(self.page_timeout),
+        for _ in range(2):
+            self._guard_captcha(product_id)
+            logger.info(f"[fetch] {product_id}: {PDP_API_PATH}")
+            result = self.browser.run_js(
+                _FETCH_PDP_JS,
+                product_id,
+                PDP_API_PATH,
+                timeout=float(self.page_timeout),
+            )
+            payload = self._payload_from_fetch(product_id, result)
+            code = payload.get("code")
+            if code == 0:
+                return payload
+            if code == VERIFICATION_CODE:
+                # Verification gate: solve a captcha if the page shows one and
+                # retry once; a still-gated request is a block, not a failure.
+                logger.warning(
+                    f"[fetch] {product_id}: verification required (code {code})"
+                )
+                continue
+            raise ProductParseError(
+                f"pdp_h5 fetch for {product_id} returned code {code}: "
+                f"{payload.get('message')}"
+            )
+        raise CaptchaDetectedError(
+            f"pdp_h5 fetch for {product_id}: verification required "
+            f"(code {VERIFICATION_CODE})"
         )
-        return self._payload_from_fetch(product_id, result)
 
     def _ensure_shop_page(self, product_id: str) -> None:
         """Keep the tab on ``shop.tiktok.com``; open the home page once."""
@@ -207,12 +233,6 @@ class ProductScraper:
                 )
             raise ProductParseError(
                 f"pdp_h5 fetch for {product_id} failed (HTTP {status})"
-            )
-        code = payload.get("code")
-        if code != 0:
-            raise ProductParseError(
-                f"pdp_h5 fetch for {product_id} returned code {code}: "
-                f"{payload.get('message')}"
             )
         return payload
 

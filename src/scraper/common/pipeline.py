@@ -1,12 +1,22 @@
-"""Run the PDP scraper over product ids and persist raw/html output."""
+"""Run the PDP scraper over product ids and persist raw/html output.
+
+Every processed product leaves exactly one raw record in
+``data/raw/product/<week>/<pid>.json`` (``docs/decisions/ADR-016-status-records.md``):
+``status: ok`` with the payload, or a terminal status (``deleted``,
+``not_available_region``, ``unavailable``, ``failed``) without one. A terminal
+record is not retried by the next run; ``failed`` is. Risk-control blocks write
+no record and stop the batch, so a rerun fills the gap.
+"""
 
 from __future__ import annotations
 
+import json
 import random
 import time
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
@@ -20,7 +30,14 @@ from src.scraper.common.storage import (
     save_text_atomic,
     week_partition,
 )
-from src.scraper.product.parser import ProductParseError
+from src.scraper.product.parser import (
+    STATUS_DELETED,
+    STATUS_NOT_AVAILABLE_REGION,
+    STATUS_OK,
+    STATUS_UNAVAILABLE,
+    ProductParseError,
+    ProductUnavailableError,
+)
 from src.scraper.product.product import (
     CaptchaDetectedError,
     LoginRequiredError,
@@ -37,6 +54,14 @@ if TYPE_CHECKING:
     from src.utils.browser.session import CDPBrowser
 
 
+STATUS_FAILED = "failed"
+STATUS_BLOCKED = "blocked"
+# A raw record with one of these is done; anything else means "run again".
+TERMINAL_STATUSES = frozenset(
+    {STATUS_OK, STATUS_DELETED, STATUS_NOT_AVAILABLE_REGION, STATUS_UNAVAILABLE}
+)
+
+
 @dataclass
 class ScrapeResult:
     """Outcome for one product id."""
@@ -46,6 +71,7 @@ class ScrapeResult:
     raw_path: Path | None = None
     error: str = ""
     blocked: bool = False
+    status: str = ""
     reviews_path: Path | None = None
     reviews_count: int = 0
     review_error: str = ""
@@ -102,17 +128,28 @@ def run_scrape(
             browser.start()
 
         target = raw_path(data_dir, product_id, partition)
+        previous = _raw_status(target)
+        fetched = True
         if reviews_only:
             logger.info(f"[reviews-only] {product_id}: skipping the product fetch")
             result = ScrapeResult(
                 product_id=product_id,
                 ok=True,
                 raw_path=target if target.exists() else None,
+                status=previous or "",
             )
-        elif skip_existing and target.exists():
-            logger.info(f"[skip] {product_id}: already scraped")
-            result = ScrapeResult(product_id=product_id, ok=True, raw_path=target)
+        elif skip_existing and previous in TERMINAL_STATUSES:
+            logger.info(f"[skip] {product_id}: already scraped ({previous})")
+            fetched = False
+            result = ScrapeResult(
+                product_id=product_id,
+                ok=previous == STATUS_OK,
+                raw_path=target,
+                status=previous,
+            )
         else:
+            if previous is not None:
+                logger.info(f"[retry] {product_id}: previous status '{previous}'")
             result = _scrape_with_retries(
                 product_id,
                 scraper=scraper,
@@ -132,8 +169,10 @@ def run_scrape(
         if result.blocked:
             logger.warning("[blocked] risk control; stopping the batch")
             break
-        # Pacing: a burst of PDP requests deepens TikTok risk control.
-        time.sleep(random.uniform(delay_min, delay_max))  # noqa: S311
+        # Pacing only between real requests: a batch that skips thousands of
+        # terminal records must not pay the inter-product delay.
+        if fetched:
+            time.sleep(random.uniform(delay_min, delay_max))  # noqa: S311
     return results
 
 
@@ -180,25 +219,62 @@ def _scrape_with_retries(
 ) -> ScrapeResult:
     if scraper is None:
         return ScrapeResult(
-            product_id=product_id, ok=False, error="no product scraper configured"
+            product_id=product_id,
+            ok=False,
+            status=STATUS_FAILED,
+            error="no product scraper configured",
         )
+    url = scraper.url_for(product_id)
     for attempt in range(1, max_retries + 1):
         try:
             record = scraper.scrape(product_id)
-        except CaptchaDetectedError as exc:
-            return ScrapeResult(
-                product_id=product_id, ok=False, error=str(exc), blocked=True
+        except ProductUnavailableError as exc:
+            raw_file = _write_status_record(
+                data_dir,
+                product_id,
+                partition,
+                url,
+                status=exc.status,
+                error=str(exc),
+                error_code=exc.error_code,
+                error_message=exc.error_message,
             )
-        except LoginRequiredError as exc:
+            logger.warning(f"[{exc.status}] {product_id}: {exc}")
             return ScrapeResult(
-                product_id=product_id, ok=False, error=str(exc), blocked=True
+                product_id=product_id,
+                ok=False,
+                raw_path=raw_file,
+                status=exc.status,
+                error=str(exc),
+            )
+        except (CaptchaDetectedError, LoginRequiredError) as exc:
+            return ScrapeResult(
+                product_id=product_id,
+                ok=False,
+                status=STATUS_BLOCKED,
+                error=str(exc),
+                blocked=True,
             )
         except (ProductParseError, ChromeError) as exc:
             logger.warning(
                 f"[retry] {product_id} attempt {attempt}/{max_retries}: {exc}"
             )
             if attempt >= max_retries:
-                return ScrapeResult(product_id=product_id, ok=False, error=str(exc))
+                raw_file = _write_status_record(
+                    data_dir,
+                    product_id,
+                    partition,
+                    url,
+                    status=STATUS_FAILED,
+                    error=str(exc),
+                )
+                return ScrapeResult(
+                    product_id=product_id,
+                    ok=False,
+                    raw_path=raw_file,
+                    status=STATUS_FAILED,
+                    error=str(exc),
+                )
             continue
 
         raw_file = raw_path(data_dir, product_id, partition)
@@ -208,6 +284,8 @@ def _scrape_with_retries(
                 "scrape_date": partition,
                 "product_id": product_id,
                 "url": record["url"],
+                "status": STATUS_OK,
+                "checked_at": _now(),
                 "data": record["data"],
             },
         )
@@ -215,5 +293,65 @@ def _scrape_with_retries(
         if isinstance(html, str) and html:
             save_text_atomic(html_path(data_dir, product_id, partition), html)
         logger.info(f"[OK] {product_id} -> {raw_file}")
-        return ScrapeResult(product_id=product_id, ok=True, raw_path=raw_file)
-    return ScrapeResult(product_id=product_id, ok=False, error="exhausted retries")
+        return ScrapeResult(
+            product_id=product_id,
+            ok=True,
+            raw_path=raw_file,
+            status=STATUS_OK,
+        )
+    return ScrapeResult(
+        product_id=product_id,
+        ok=False,
+        status=STATUS_FAILED,
+        error="exhausted retries",
+    )
+
+
+def _write_status_record(
+    data_dir: str,
+    product_id: str,
+    partition: str,
+    url: str,
+    *,
+    status: str,
+    error: str = "",
+    error_code: Any | None = None,
+    error_message: str = "",
+) -> Path:
+    """Write the terminal-status raw record of a product without a payload."""
+    raw_file = raw_path(data_dir, product_id, partition)
+    record: dict[str, Any] = {
+        "scrape_date": partition,
+        "product_id": product_id,
+        "url": url,
+        "status": status,
+        "checked_at": _now(),
+    }
+    if error_code is not None:
+        record["error_code"] = error_code
+    if error_message:
+        record["error_message"] = error_message
+    if error:
+        record["error"] = error
+    save_json_atomic(raw_file, record)
+    return raw_file
+
+
+def _raw_status(path: Path) -> str | None:
+    """Status of an existing raw record; legacy files without one count as ok."""
+    if not path.is_file():
+        return None
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    status = document.get("status")
+    if not isinstance(status, str) or not status:
+        return STATUS_OK
+    return status
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")

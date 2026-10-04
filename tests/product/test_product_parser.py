@@ -1,7 +1,12 @@
 import pytest
 
 from src.scraper.product.parser import (
+    STATUS_DELETED,
+    STATUS_NOT_AVAILABLE_REGION,
+    STATUS_UNAVAILABLE,
     ProductParseError,
+    ProductUnavailableError,
+    classify_product_error,
     extract_review_items,
     find_product_component,
     parse_product,
@@ -326,3 +331,44 @@ def test_extract_review_items_maps_mobile_shape() -> None:
             "sku": "Default",
         }
     ]
+
+
+def test_deleted_error_code_maps_to_deleted() -> None:
+    assert (
+        classify_product_error(23002002, "get product detail not exist")
+        == STATUS_DELETED
+    )
+
+
+def test_region_message_maps_to_not_available_region() -> None:
+    assert (
+        classify_product_error(1001, "Product not available in this country or region")
+        == STATUS_NOT_AVAILABLE_REGION
+    )
+
+
+def test_unknown_error_stub_maps_to_unavailable() -> None:
+    assert classify_product_error(999, "something else") == STATUS_UNAVAILABLE
+
+
+def test_validate_raises_a_typed_unavailable_error() -> None:
+    payload = {
+        "data": {
+            "components_map": [
+                {
+                    "component_type": "product_detail",
+                    "component_data": {
+                        "error_code": 23002002,
+                        "error_message": "get product detail not exist",
+                    },
+                }
+            ]
+        }
+    }
+
+    with pytest.raises(ProductUnavailableError) as info:
+        validate_product_payload("111", payload)
+
+    assert info.value.status == STATUS_DELETED
+    assert info.value.error_code == 23002002
+    assert info.value.error_message == "get product detail not exist"

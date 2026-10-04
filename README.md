@@ -103,6 +103,16 @@ rendered). The raw `data` field is that API response; `parser.py` reads
 mode that writes `data/html/`. The parser accepts both shapes, so old and
 new raw files parse the same way.
 
+Every product leaves one raw record with a `status` field (ADR-016): `ok` plus
+the payload, `deleted` / `not_available_region` / `unavailable` when TikTok
+answers with a component error stub (`23002002` = "get product detail not
+exist" = the product is gone), or `failed` for exhausted transient errors. A
+risk-control block writes no record and stops the batch, so a rerun completes
+the set; a rerun skips every terminal record and retries only `failed` ones, and
+the command exits non-zero only for a block. A `{"code": 10000}` envelope is the
+verification gate: the scraper solves a visible captcha and retries once, and a
+still-gated request counts as a block.
+
 ### Reviews/comments
 
 Every scrape also collects the product's reviews through the page's own
@@ -235,7 +245,7 @@ COPY (
 Output layout (weekly partition, Monday):
 
 ```
-data/raw/product/<date>/<product_id>.json   # payload as captured (pdp_h5 API response)
+data/raw/product/<date>/<product_id>.json   # payload + status (ok/deleted/…)
 data/raw/review/<date>/<product_id>.json    # all reviews, newest first + watermark
 data/merge/product/<date>/part-00001.json   # raw merge: metadata + records, compact JSON
 data/merge/review/<date>/part-00001.json    # review merge: one record per product
