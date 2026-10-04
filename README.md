@@ -127,9 +127,9 @@ uv run python main.py scrape --reviews-only --limit 5        # review job only
 uv run python main.py scrape --reviews-only --limit 5 --reviews-max-pages 20
 ```
 
-A TikTok throttle (`code: 100000`) is retried with exponential backoff and then
-stops the batch instead of burning the session (`REVIEW_*` settings in
-`.env.example`); an unsolved captcha stops the batch too.
+A refusal that is not the verification gate is retried with exponential backoff
+and then stops the batch instead of burning the session; an unsolved captcha
+stops the batch too.
 
 ### Verification gate (review job)
 

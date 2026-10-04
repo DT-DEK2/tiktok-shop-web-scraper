@@ -49,7 +49,7 @@ IP only when the session is banned or an exception occurs.
   `REVIEW_GATE_CYCLES` renewals for one page raise `ReviewsBlockedError`, which
   stops the batch so the job can rerun later.
 - Refusals that are not the verification gate keep the exponential-backoff
-  retry (`REVIEW_MAX_RETRIES`, `REVIEW_BACKOFF_SECONDS`).
+  retry (module constants in `reviews.py`).
 - `PROXY_CHANGE_IP_URL` is a `Settings` field; empty disables rotation (the
   scraper then blocks after the restart attempt instead of hammering).
 

@@ -152,13 +152,13 @@ scrape_all(product_id)
      |   |
      |   +- any other code / empty first page with a total?
      |   |     -> backoff 5s -> 15s -> 45s, retry the same page
-     |   |     -> REVIEW_MAX_RETRIES exhausted -> ReviewsBlockedError
+     |   |     -> retries exhausted -> ReviewsBlockedError
      |   |
      |   +- append product_reviews[] to collected, dedupe by review_id
      |   |
      |   +- page entirely older than the watermark -> break (nothing new)
      |   +- has_more == false -> break
-     |   +- page_start += 1; sleep(review_delay ~0.2-0.5s)
+     |   +- page_start += 1; sleep(~0.2-0.5s jitter)
      |
      +- save data/raw/review/<week>/<pid>.json
           {scraped_at, total_reviews, fetched_reviews,
@@ -185,8 +185,8 @@ Measured live 2026-10-04:
 browser and solves the new challenge, else rotates the exit IP through
 `PROXY_CHANGE_IP_URL` (borrowing the browser's CDP port for the Cloudflare
 clearance) and solves again; `REVIEW_GATE_CYCLES` caps the renewals per page.
-Pages are fetched back-to-back inside the window (`REVIEW_DELAY_*` is kept at
-0.2-0.5s; pacing between products uses `REQUEST_DELAY_*`).
+Pages are fetched back-to-back inside the window (a 0.2-0.5s jitter constant in
+`reviews.py`; pacing between products uses `REQUEST_DELAY_*`).
 
 ### Flow 3 - storage and merge
 
@@ -257,10 +257,10 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - `scrape` (product job): never calls the review API.
 - `scrape --reviews-only` (review job): skips the product step for every id.
 - `scrape --reviews-max-pages N` (0 = all; useful for testing).
-- Settings: `review_page_size=100`, `review_delay_min=0.2`,
-  `review_delay_max=0.5`, `review_max_retries=3`, `review_gate_cycles=30`,
+- Settings: `review_page_size=100`, `review_gate_cycles=30`,
   `review_browser_id=8` (dedicated profile) and `proxy_change_ip_url` (empty
-  disables rotation; `REVIEWS_ENABLED` was removed with ADR-017).
+  disables rotation; `REVIEWS_ENABLED` was removed with ADR-017). Page pacing
+  and non-gate retries are module constants in `reviews.py`, not settings.
 
 ### Tests (offline, `tmp_path`, never `data/`)
 
@@ -291,7 +291,8 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
    --reviews-max-pages 5`
    -> inspect `data/raw/review/<week>/1729635493099702830.json`.
 2. Large product (`1730792491025599396`, 8.6k reviews): run a limited number of
-   pages and measure when `code:100000` appears; tune `review_delay_*`.
+   pages and measure how many pages each captcha window yields; adjust the
+   page-jitter constants in `reviews.py` if the restarts are too frequent.
 3. Batches of 5, then 20, then the full config. If blocks persist, run through
    the ADR-011 login notebook so the CLI attaches to a fresh session.
 

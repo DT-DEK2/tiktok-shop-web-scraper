@@ -24,6 +24,20 @@ if TYPE_CHECKING:
 WEEK = "2026-09-28"
 
 
+@pytest.fixture(autouse=True)
+def _no_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Zero every module-level pause so the suite stays fast."""
+    for name in (
+        "PAGE_DELAY_MIN_SECONDS",
+        "PAGE_DELAY_MAX_SECONDS",
+        "GATE_WAIT_SECONDS",
+        "RENEW_WAIT_SECONDS",
+        "ROTATE_WAIT_SECONDS",
+        "RETRY_BACKOFF_SECONDS",
+    ):
+        monkeypatch.setattr(f"src.scraper.review.reviews.{name}", 0.0)
+
+
 class FakeBrowser:
     """Duck-typed CDPBrowser: queued API pages, a captcha flag, navigation log."""
 
@@ -110,13 +124,7 @@ def _scraper(browser: FakeBrowser, tmp_path: Path) -> ReviewScraper:
         browser,  # type: ignore[arg-type]
         data_dir=str(tmp_path),
         partition=WEEK,
-        delay_min=0.0,
-        delay_max=0.0,
-        backoff_seconds=0.0,
         page_timeout=5,
-        gate_wait_seconds=0.0,
-        renew_wait_seconds=0.0,
-        rotate_wait_seconds=0.0,
     )
 
 
@@ -212,9 +220,6 @@ def test_gate_cycle_cap_blocks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
         browser,  # type: ignore[arg-type]
         data_dir=str(tmp_path),
         partition=WEEK,
-        delay_min=0.0,
-        delay_max=0.0,
-        backoff_seconds=0.0,
         page_timeout=5,
         gate_cycles=2,
     )
@@ -328,14 +333,8 @@ def test_renew_gate_rotates_the_ip_when_no_captcha(
         browser,  # type: ignore[arg-type]
         data_dir=str(tmp_path),
         partition=WEEK,
-        delay_min=0.0,
-        delay_max=0.0,
-        backoff_seconds=0.0,
         page_timeout=5,
         change_ip_url="https://api.zingproxy.com/open/change-ip/test",
-        gate_wait_seconds=0.0,
-        renew_wait_seconds=0.0,
-        rotate_wait_seconds=0.0,
     )
 
     assert scraper._renew_gate("111") is True  # noqa: SLF001
@@ -368,14 +367,8 @@ def test_renew_gate_restarts_the_browser_for_a_new_challenge(
         browser,  # type: ignore[arg-type]
         data_dir=str(tmp_path),
         partition=WEEK,
-        delay_min=0.0,
-        delay_max=0.0,
-        backoff_seconds=0.0,
         page_timeout=5,
         change_ip_url="https://api.zingproxy.com/open/change-ip/test",
-        gate_wait_seconds=0.0,
-        renew_wait_seconds=0.0,
-        rotate_wait_seconds=0.0,
     )
 
     assert scraper._renew_gate("111") is True  # noqa: SLF001

@@ -54,11 +54,21 @@ REVIEWS_API_PATH = "/api/shop/pdp_h5/get_product_reviews"
 SORT_MOST_RECENT = 2
 FILTER_STAR = 1
 ALL_STARS = 6
-RETRY_BACKOFF_FACTOR = 3.0
 # Envelope codes that ask for a verification: 10000 is the soft gate (a solved
 # captcha opens a ~5-request window), 100000 the hard ban seen on a direct IP.
 VERIFICATION_CODES = frozenset({10000, 100000})
-# Time for the rotated exit IP to take effect before the PDP is reopened.
+# Pages inside a verification window are fetched back-to-back with a tiny
+# jitter; pacing between products belongs to the batch runner.
+PAGE_DELAY_MIN_SECONDS = 0.2
+PAGE_DELAY_MAX_SECONDS = 0.5
+# Non-gate refusals (rare): exponential backoff, then block.
+RETRY_MAX_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = 5.0
+RETRY_BACKOFF_FACTOR = 3.0
+# How long to wait for a challenge to appear (already visible / after a browser
+# restart / after an IP rotation) and for a rotated exit IP to take effect.
+GATE_WAIT_SECONDS = 5.0
+RENEW_WAIT_SECONDS = 20.0
 ROTATE_WAIT_SECONDS = 5.0
 
 # ``run_js`` exposes positional args as ``arguments``; the page patches
@@ -98,18 +108,11 @@ class ReviewScraper:
         data_dir: str = "data",
         partition: str | None = None,
         page_size: int = 100,
-        delay_min: float = 1.0,
-        delay_max: float = 3.0,
         captcha_attempts: int = 3,
         max_pages: int = 0,
-        max_retries: int = 3,
-        backoff_seconds: float = 5.0,
         page_timeout: int = 30,
         change_ip_url: str = "",
         gate_cycles: int = 30,
-        gate_wait_seconds: float = 5.0,
-        renew_wait_seconds: float = 20.0,
-        rotate_wait_seconds: float = ROTATE_WAIT_SECONDS,
     ) -> None:
         self.browser = browser
         self.region = region
@@ -117,18 +120,11 @@ class ReviewScraper:
         self.data_dir = data_dir
         self.partition = partition
         self.page_size = page_size
-        self.delay_min = delay_min
-        self.delay_max = delay_max
         self.captcha_attempts = captcha_attempts
         self.max_pages = max_pages
-        self.max_retries = max(1, max_retries)
-        self.backoff_seconds = backoff_seconds
         self.page_timeout = page_timeout
         self.change_ip_url = change_ip_url
         self.gate_cycles = max(1, gate_cycles)
-        self.gate_wait_seconds = gate_wait_seconds
-        self.renew_wait_seconds = renew_wait_seconds
-        self.rotate_wait_seconds = rotate_wait_seconds
         self._captcha_solved = False
 
     # ------------------------------------------------------------------
@@ -193,7 +189,7 @@ class ReviewScraper:
             if self.max_pages > 0 and page_start >= self.max_pages:
                 break
             page_start += 1
-            time.sleep(random.uniform(self.delay_min, self.delay_max))  # noqa: S311
+            time.sleep(random.uniform(PAGE_DELAY_MIN_SECONDS, PAGE_DELAY_MAX_SECONDS))  # noqa: S311
 
         reviews = _merge_reviews(previous_reviews, collected)
         bundle = {
@@ -295,11 +291,11 @@ class ReviewScraper:
         restart the owned browser next, and rotate the exit IP only when no
         challenge is offered (banned/exception).
         """
-        if self._solve_captcha_if_visible(product_id, wait=self.gate_wait_seconds):
+        if self._solve_captcha_if_visible(product_id, wait=GATE_WAIT_SECONDS):
             return True
         if self._restart_browser(product_id):
             self._open_pdp(product_id)
-            if self._solve_captcha_if_visible(product_id, wait=self.renew_wait_seconds):
+            if self._solve_captcha_if_visible(product_id, wait=RENEW_WAIT_SECONDS):
                 return True
         if not self.change_ip_url:
             logger.warning(
@@ -310,7 +306,7 @@ class ReviewScraper:
         if not self._rotate_ip(product_id):
             return False
         self._open_pdp(product_id)
-        return self._solve_captcha_if_visible(product_id, wait=self.renew_wait_seconds)
+        return self._solve_captcha_if_visible(product_id, wait=RENEW_WAIT_SECONDS)
 
     def _restart_browser(self, product_id: str) -> bool:
         """Restart the owned review browser; attached browsers cannot restart."""
@@ -355,7 +351,7 @@ class ReviewScraper:
             return False
         message = str(result.get("message") or "").replace("\n", " ")[:80]
         logger.info(f"[reviews] {product_id}: rotated exit IP ({message or 'ok'})")
-        time.sleep(self.rotate_wait_seconds)
+        time.sleep(ROTATE_WAIT_SECONDS)
         return True
 
     # ------------------------------------------------------------------
@@ -408,15 +404,15 @@ class ReviewScraper:
                 reason = f"code {code}"
                 logger.warning(
                     f"[reviews] {product_id} page {page_start} "
-                    f"attempt {attempt}/{self.max_retries}: {reason}"
+                    f"attempt {attempt}/{RETRY_MAX_ATTEMPTS}: {reason}"
                 )
-                if attempt >= self.max_retries:
+                if attempt >= RETRY_MAX_ATTEMPTS:
                     raise ReviewsBlockedError(
                         f"reviews for {product_id} page {page_start}: {reason} "
                         f"after {attempt} attempt(s)"
                     )
                 time.sleep(
-                    self.backoff_seconds * (RETRY_BACKOFF_FACTOR ** (attempt - 1))
+                    RETRY_BACKOFF_SECONDS * (RETRY_BACKOFF_FACTOR ** (attempt - 1))
                 )
                 continue
             items = _as_list(payload.get("product_reviews"))
@@ -431,14 +427,14 @@ class ReviewScraper:
             reason = "empty first page with a non-zero total_reviews"
             logger.warning(
                 f"[reviews] {product_id} page {page_start} "
-                f"attempt {attempt}/{self.max_retries}: {reason}"
+                f"attempt {attempt}/{RETRY_MAX_ATTEMPTS}: {reason}"
             )
-            if attempt >= self.max_retries:
+            if attempt >= RETRY_MAX_ATTEMPTS:
                 raise ReviewsBlockedError(
                     f"reviews for {product_id} page {page_start}: {reason} "
                     f"after {attempt} attempt(s)"
                 )
-            time.sleep(self.backoff_seconds * (RETRY_BACKOFF_FACTOR ** (attempt - 1)))
+            time.sleep(RETRY_BACKOFF_SECONDS * (RETRY_BACKOFF_FACTOR ** (attempt - 1)))
 
     def _payload_or_raise(self, product_id: str, result: Any) -> dict[str, Any]:
         if not isinstance(result, dict):

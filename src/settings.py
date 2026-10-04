@@ -61,14 +61,9 @@ class Settings(BaseSettings):
     # ``scrape --reviews-only`` job. Fetched in the background from the product
     # PDP tab, newest first; a rerun stops at the stored time watermark. A
     # verification gate (code 10000/100000) renews the session (captcha or IP
-    # rotation) up to REVIEW_GATE_CYCLES per page, then stops the batch.
+    # rotation) up to REVIEW_GATE_CYCLES per page, then stops the batch. Page
+    # pacing and non-gate retries are module constants in reviews.py.
     review_page_size: int = 100
-    # Pages are fetched back-to-back inside the ~10s verification window, so the
-    # per-page delay stays tiny; pacing between products is REQUEST_DELAY_*.
-    review_delay_min: float = 0.2
-    review_delay_max: float = 0.5
-    review_max_retries: int = 3
-    review_backoff_seconds: float = 5.0
     review_gate_cycles: int = 30
     # Dedicated Chrome profile for the review job: reviews need no login and a
     # logged-in profile is hard-gated by TikTok (ADR-018).
