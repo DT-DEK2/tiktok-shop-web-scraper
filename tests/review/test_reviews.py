@@ -36,12 +36,23 @@ class FakeBrowser:
         current_url: str = "https://shop.tiktok.com/vn?local=en",
         pages: list[dict[str, Any]] | None = None,
         captcha: bool = False,
+        challenge_on_restart: bool = False,
     ) -> None:
         self.current_url = current_url
         self.pages = list(pages or [])
         self.captcha = captcha
+        self.challenge_on_restart = challenge_on_restart
+        self.restarts = 0
         self.navigations: list[str] = []
         self.js_calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    def close(self) -> None:
+        pass
+
+    def start(self) -> None:
+        self.restarts += 1
+        if self.challenge_on_restart:
+            self.captcha = True
 
     def run_js(self, expression: str, *args: Any, timeout: float = 30.0) -> Any:
         self.js_calls.append((expression, args))
@@ -103,6 +114,9 @@ def _scraper(browser: FakeBrowser, tmp_path: Path) -> ReviewScraper:
         delay_max=0.0,
         backoff_seconds=0.0,
         page_timeout=5,
+        gate_wait_seconds=0.0,
+        renew_wait_seconds=0.0,
+        rotate_wait_seconds=0.0,
     )
 
 
@@ -310,7 +324,6 @@ def test_renew_gate_rotates_the_ip_when_no_captcha(
 
     monkeypatch.setattr("src.scraper.review.reviews.change_ip", fake_change)
     monkeypatch.setattr("src.scraper.review.reviews.ensure_no_captcha", fake_solve)
-    monkeypatch.setattr("src.scraper.review.reviews.ROTATE_WAIT_SECONDS", 0.0)
     scraper = ReviewScraper(
         browser,  # type: ignore[arg-type]
         data_dir=str(tmp_path),
@@ -320,11 +333,54 @@ def test_renew_gate_rotates_the_ip_when_no_captcha(
         backoff_seconds=0.0,
         page_timeout=5,
         change_ip_url="https://api.zingproxy.com/open/change-ip/test",
+        gate_wait_seconds=0.0,
+        renew_wait_seconds=0.0,
+        rotate_wait_seconds=0.0,
     )
 
     assert scraper._renew_gate("111") is True  # noqa: SLF001
     assert calls == [("https://api.zingproxy.com/open/change-ip/test", 0)]
-    assert browser.navigations == [build_product_url("111")]
+    assert browser.restarts == 1  # restarted first, then rotated
+    assert browser.navigations == [build_product_url("111"), build_product_url("111")]
+
+
+def test_renew_gate_restarts_the_browser_for_a_new_challenge(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    browser = FakeBrowser(
+        current_url=build_product_url("111"),
+        captcha=False,
+        challenge_on_restart=True,
+    )
+    change_calls: list[str] = []
+
+    def fake_change(url: str, *, live_port: int | None = None) -> dict[str, Any]:
+        change_calls.append(url)
+        return {"message": "rotated"}
+
+    def fake_solve(browser: FakeBrowser, max_attempts: int) -> dict[str, Any]:
+        browser.captcha = False
+        return {"solved": True, "reason": "ok"}
+
+    monkeypatch.setattr("src.scraper.review.reviews.change_ip", fake_change)
+    monkeypatch.setattr("src.scraper.review.reviews.ensure_no_captcha", fake_solve)
+    scraper = ReviewScraper(
+        browser,  # type: ignore[arg-type]
+        data_dir=str(tmp_path),
+        partition=WEEK,
+        delay_min=0.0,
+        delay_max=0.0,
+        backoff_seconds=0.0,
+        page_timeout=5,
+        change_ip_url="https://api.zingproxy.com/open/change-ip/test",
+        gate_wait_seconds=0.0,
+        renew_wait_seconds=0.0,
+        rotate_wait_seconds=0.0,
+    )
+
+    assert scraper._renew_gate("111") is True  # noqa: SLF001
+    assert browser.restarts == 1
+    assert change_calls == []  # a restart was enough; no rotation burned
 
 
 def test_renew_gate_gives_up_without_a_change_url(

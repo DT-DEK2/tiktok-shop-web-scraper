@@ -144,9 +144,9 @@ scrape_all(product_id)
      |   |     -> solve failed or captcha returned -> CaptchaDetectedError (stop batch)
      |   |
      |   +- code 10000 / 100000 (verification gate)?
-     |   |     -> renew: solve a visible captcha, else rotate the exit IP
-     |   |        (PROXY_CHANGE_IP_URL), reopen the PDP, solve the new
-     |   |        challenge, retry the same page
+     |   |     -> renew: solve a visible captcha, else restart the owned
+     |   |        browser (new challenge), else rotate the exit IP
+     |   |        (PROXY_CHANGE_IP_URL); reopen the PDP, solve, retry the page
      |   |     -> renewal failed or REVIEW_GATE_CYCLES reached
      |   |        -> ReviewsBlockedError (stop batch, rerun later)
      |   |
@@ -165,24 +165,26 @@ scrape_all(product_id)
            reviews: [ newest first, deduped ]}
 ```
 
-### Verification gate and IP rotation (ADR-018)
+### Verification gate (ADR-018)
 
 Measured live 2026-10-04:
 
-- a direct exit IP gets `code 100000` and no captcha (hard ban);
-- a ZingProxy exit gets the captcha; after the solve the API answers, and one
-  solve opens a window of about **five requests** (page_size 100 -> 500
-  reviews);
-- reopening the PDP on the same IP does not produce a second challenge, so the
-  window cannot be renewed without a new exit IP;
-- `open/change-ip/<key>` rotates the exit IP and the new IP gets its own
-  challenge.
+- a solved captcha opens a window of about **five requests** (page_size 100 ->
+  500 reviews), then the envelope answers `code 10000`;
+- reopening the PDP in the same browser session does not re-challenge, but
+  **restarting the browser** (same profile, same IP) produces a fresh captcha
+  and a new window - the cheap renewal;
+- the **logged-in profile is hard-gated** (no captcha at all); reviews do not
+  need a login, so the review job owns a dedicated profile
+  (`REVIEW_BROWSER_ID`, default 8) behind the proxy and never attaches;
+- rotating the exit IP (`open/change-ip/<key>`) also yields a new challenge and
+  is reserved for a real ban/exception (owner policy), because it burns the
+  provider quota.
 
-`_renew_gate` therefore tries the cheap path first (solve a visible captcha)
-and rotates only when TikTok offers no challenge (banned/exception), per
-`PROXY_CHANGE_IP_URL` and the owner policy. The rotation call borrows the live
-Chrome for the Cloudflare clearance (ADR-011), so the review job runs attached
-to a Chrome started with the proxy (`notebooks/login.ipynb`, `USE_PROXY=True`).
+`_renew_gate` therefore: solves a visible captcha, else restarts the owned
+browser and solves the new challenge, else rotates the exit IP through
+`PROXY_CHANGE_IP_URL` (borrowing the browser's CDP port for the Cloudflare
+clearance) and solves again; `REVIEW_GATE_CYCLES` caps the renewals per page.
 
 ### Flow 3 - storage and merge
 
@@ -228,8 +230,8 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
   - `ReviewsBlockedError` when the verification gate cannot be renewed or the
     non-gate retries are exhausted; reuse `CaptchaDetectedError` and
     `LoginRequiredError` from `product.py`.
-  - `_renew_gate`: solve a visible captcha, else rotate the exit IP through
-    `change_ip` and solve the new challenge (ADR-018).
+  - `_renew_gate`: solve a visible captcha, else restart the owned browser,
+    else rotate the exit IP through `change_ip` (ADR-018).
   - PDP tab management and captcha guard, same conventions as `ProductScraper`.
 
 ### `common/pipeline.py` and `common/storage.py`
@@ -255,8 +257,8 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - `scrape --reviews-max-pages N` (0 = all; useful for testing).
 - Settings: `review_page_size=100`, `review_delay_min=1.0`,
   `review_delay_max=3.0`, `review_max_retries=3`, `review_gate_cycles=30`,
-  `proxy_change_ip_url` (empty disables rotation; `REVIEWS_ENABLED` was removed
-  with ADR-017).
+  `review_browser_id=8` (dedicated profile) and `proxy_change_ip_url` (empty
+  disables rotation; `REVIEWS_ENABLED` was removed with ADR-017).
 
 ### Tests (offline, `tmp_path`, never `data/`)
 

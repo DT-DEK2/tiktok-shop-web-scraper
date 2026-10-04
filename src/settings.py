@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     review_max_retries: int = 3
     review_backoff_seconds: float = 5.0
     review_gate_cycles: int = 30
+    # Dedicated Chrome profile for the review job: reviews need no login and a
+    # logged-in profile is hard-gated by TikTok (ADR-018).
+    review_browser_id: int = 8
 
     # works for both lowercase & uppercase
     # cli_parse_args is off on purpose: the argparse subcommands in main.py own

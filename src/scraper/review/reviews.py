@@ -107,6 +107,9 @@ class ReviewScraper:
         page_timeout: int = 30,
         change_ip_url: str = "",
         gate_cycles: int = 30,
+        gate_wait_seconds: float = 5.0,
+        renew_wait_seconds: float = 20.0,
+        rotate_wait_seconds: float = ROTATE_WAIT_SECONDS,
     ) -> None:
         self.browser = browser
         self.region = region
@@ -123,6 +126,9 @@ class ReviewScraper:
         self.page_timeout = page_timeout
         self.change_ip_url = change_ip_url
         self.gate_cycles = max(1, gate_cycles)
+        self.gate_wait_seconds = gate_wait_seconds
+        self.renew_wait_seconds = renew_wait_seconds
+        self.rotate_wait_seconds = rotate_wait_seconds
         self._captcha_solved = False
 
     # ------------------------------------------------------------------
@@ -281,15 +287,20 @@ class ReviewScraper:
     # ------------------------------------------------------------------
 
     def _renew_gate(self, product_id: str) -> bool:
-        """Renew the review verification: solve a captcha, else rotate the IP.
+        """Renew the review verification without burning IP rotations.
 
-        The same exit IP is not challenged twice in a row, so a visible captcha
-        is the cheap path; when TikTok offers none (banned), the proxy exit IP
-        is rotated through the ZingProxy change-ip URL and the new IP's
-        challenge is solved.
+        Measured 2026-10-04: a restart of the review browser (same profile, same
+        exit IP) produces a fresh captcha and a new ~5-request window, while a
+        logged-in profile is hard-gated. So: solve a visible captcha first,
+        restart the owned browser next, and rotate the exit IP only when no
+        challenge is offered (banned/exception).
         """
-        if self._solve_captcha_if_visible(product_id, wait=5.0):
+        if self._solve_captcha_if_visible(product_id, wait=self.gate_wait_seconds):
             return True
+        if self._restart_browser(product_id):
+            self._open_pdp(product_id)
+            if self._solve_captcha_if_visible(product_id, wait=self.renew_wait_seconds):
+                return True
         if not self.change_ip_url:
             logger.warning(
                 f"[reviews] {product_id}: gate without a captcha and no "
@@ -299,20 +310,41 @@ class ReviewScraper:
         if not self._rotate_ip(product_id):
             return False
         self._open_pdp(product_id)
-        return self._solve_captcha_if_visible(product_id, wait=15.0)
+        return self._solve_captcha_if_visible(product_id, wait=self.renew_wait_seconds)
+
+    def _restart_browser(self, product_id: str) -> bool:
+        """Restart the owned review browser; attached browsers cannot restart."""
+        if getattr(self.browser, "attached", False):
+            logger.warning(
+                f"[reviews] {product_id}: attached browser cannot restart; "
+                f"falling back to an IP rotation"
+            )
+            return False
+        try:
+            self.browser.close()
+            self.browser.start()
+        except ChromeError as exc:
+            logger.warning(f"[reviews] {product_id}: browser restart failed: {exc}")
+            return False
+        self._captcha_solved = False
+        logger.info(
+            f"[reviews] {product_id}: restarted the browser for a new challenge"
+        )
+        return True
 
     def _solve_captcha_if_visible(self, product_id: str, *, wait: float) -> bool:
         """Wait for a captcha and solve it once; True when it was solved."""
         deadline = time.monotonic() + wait
-        while time.monotonic() < deadline:
+        while True:
             if self.browser.query_selector(CAPTCHA_SELECTOR) is not None:
                 if self._captcha_solved:
                     return False
                 self._solve_captcha(product_id)
                 self._captcha_solved = True
                 return True
+            if time.monotonic() >= deadline:
+                return False
             time.sleep(0.5)
-        return False
 
     def _rotate_ip(self, product_id: str) -> bool:
         """Rotate the proxy exit IP through the live Chrome's change-ip URL."""
@@ -323,7 +355,7 @@ class ReviewScraper:
             return False
         message = str(result.get("message") or "").replace("\n", " ")[:80]
         logger.info(f"[reviews] {product_id}: rotated exit IP ({message or 'ok'})")
-        time.sleep(ROTATE_WAIT_SECONDS)
+        time.sleep(self.rotate_wait_seconds)
         return True
 
     # ------------------------------------------------------------------

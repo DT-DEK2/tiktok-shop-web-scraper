@@ -127,7 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _browser(*, no_proxy: bool, attach: bool = True) -> CDPBrowser:
+def _browser(*, no_proxy: bool, attach: bool = True, browser_id: int = 0) -> CDPBrowser:
     """Return the browser session; attach to the live one when available."""
     if attach:
         live = load_live_browser(settings.profile_dir)
@@ -142,6 +142,7 @@ def _browser(*, no_proxy: bool, attach: bool = True) -> CDPBrowser:
                 page_timeout=settings.page_timeout,
             )
     return CDPBrowser(
+        browser_id=browser_id,
         proxy_url="" if no_proxy else settings.proxy_url,
         proxy_protocol=settings.proxy_protocol,
         profile_dir=settings.profile_dir,
@@ -226,7 +227,13 @@ def cmd_scrape(args: argparse.Namespace) -> int:
         return 2
 
     logger.info(f"[start] scraping {len(product_ids)} product(s)")
-    with _browser(no_proxy=args.no_proxy, attach=not args.no_attach) as browser:
+    # The review job owns a dedicated, non-attached profile: reviews need no
+    # login, and a logged-in profile is hard-gated by TikTok (ADR-018).
+    with _browser(
+        no_proxy=args.no_proxy,
+        attach=not args.no_attach and not args.reviews_only,
+        browser_id=settings.review_browser_id if args.reviews_only else 0,
+    ) as browser:
         # Two separate jobs: the product scan is product-only, the review job is
         # the explicit --reviews-only run (docs/decisions/ADR-017).
         scraper = None

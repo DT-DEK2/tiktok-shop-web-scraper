@@ -1,4 +1,4 @@
-# ADR-018: Review gate renews through captcha windows and ZingProxy rotation
+# ADR-018: Review gate renews through captcha windows and a dedicated profile
 
 ## Status
 
@@ -13,52 +13,66 @@ Accepted
 The web review API (`pdp_h5/get_product_reviews`) is gated far harder than the
 product API. Live measurements on 2026-10-04:
 
-- on the direct exit IP the envelope answers `code 100000` and no captcha is
-  offered - a hard ban for the session;
-- through a ZingProxy exit, the PDP shows the captcha, and after the solver
-  (ADR-010) answers it the review API returns real data;
-- one solve opens a window of about **five requests** (page_size 100 -> 500
-  reviews); the sixth answer is `code 10000` (verification required);
-- reopening the PDP on the same IP does not produce a second challenge, so the
-  window cannot be renewed without changing the exit IP;
-- calling `open/change-ip/<key>` rotates the exit IP (`103.99.3.115` ->
-  `14.225.43.208` in the test) and the new IP gets its own challenge.
+- a solved captcha opens a window of about **five requests** (page_size 100 ->
+  500 reviews); the next answer is `code 10000` (verification required);
+- reopening the PDP in the same browser session does **not** produce a second
+  challenge, so the window cannot be renewed by navigation alone;
+- **restarting the browser** (same profile, same exit IP) produces a fresh
+  captcha and a new window - measured over two rounds on an anonymous profile
+  (4 and 5 successful calls per solve);
+- the **logged-in profile is hard-gated**: on `browser_0` no captcha is offered
+  at all (only `code 10000`/`100000`), while anonymous profiles (`browser_9`,
+  `browser_7`) get the puzzle; reviews do not need a login;
+- rotating the exit IP through ZingProxy's `open/change-ip/<key>` also yields a
+  new challenge (`103.99.3.115` -> `14.225.43.208` in the test), but it burns
+  the rotation quota.
 
-The owner's policy: keep a live, logged-in Chrome (notebook, ADR-011) behind
-the proxy and rotate the IP only when the session is banned or an exception
-occurs.
+The owner's policy: keep a live browser behind the proxy, and rotate the exit
+IP only when the session is banned or an exception occurs.
 
 ## Decision
 
-- The review job runs against a **live Chrome started with the proxy**
-  (`notebooks/login.ipynb`, `USE_PROXY=True`); CLI runs attach to it (ADR-011).
+- The review job owns a **dedicated Chrome profile** (`REVIEW_BROWSER_ID`,
+  default 8) behind the proxy and never attaches to the live login browser:
+  reviews need no login, and the logged-in profile is hard-gated. The product
+  job keeps the live/notebook profile (ADR-011).
 - `ReviewScraper` handles the gate in `_renew_gate`, called on `code 10000` or
-  `code 100000`:
-  1. solve a visible captcha (the cheap path, no rotation);
-  2. when TikTok offers no challenge (banned), rotate the exit IP through
-     `PROXY_CHANGE_IP_URL` (`src.utils.proxy.zingproxy.change_ip`, borrowing
-     the live Chrome for the Cloudflare clearance), reopen the PDP and solve
-     the new IP's challenge.
+  `code 100000`, in this order:
+  1. solve a visible captcha (cheap path);
+  2. **restart the owned browser** (close + start, same profile and IP), reopen
+     the PDP and solve the fresh challenge;
+  3. when no challenge is offered (banned/exception), rotate the exit IP
+     through `PROXY_CHANGE_IP_URL` (`src.utils.proxy.zingproxy.change_ip`,
+     borrowing the browser's CDP port for the Cloudflare clearance), reopen the
+     PDP and solve the new challenge.
   The page is retried after a successful renewal; a failed renewal or
   `REVIEW_GATE_CYCLES` renewals for one page raise `ReviewsBlockedError`, which
   stops the batch so the job can rerun later.
 - Refusals that are not the verification gate keep the exponential-backoff
   retry (`REVIEW_MAX_RETRIES`, `REVIEW_BACKOFF_SECONDS`).
 - `PROXY_CHANGE_IP_URL` is a `Settings` field; empty disables rotation (the
-  scraper then blocks instead of hammering).
+  scraper then blocks after the restart attempt instead of hammering).
 
 ## Alternatives Considered
 
 ### Rotate the IP for every window
 
 - Pros: predictable windows.
-- Cons: burns the ZingProxy rotation quota (a product with 8.6k reviews needs
-  ~18 rotations); the owner asked to rotate only on a ban/exception. Rejected.
+- Cons: burns the rotation quota (a product with 8.6k reviews needs ~18
+  rotations) although a browser restart renews for free; the owner asked to
+  rotate only on a ban/exception. Rejected.
+
+### Keep attaching to the logged-in notebook browser
+
+- Pros: one live browser for everything (ADR-011).
+- Cons: measured to be hard-gated with no captcha, and an attached browser
+  cannot be restarted by the job, so the cheap renewal is unavailable.
+  Rejected.
 
 ### Retry the same page with backoff only (the previous behavior)
 
-- Pros: no rotation.
-- Cons: measured to never recover on the same IP; the batch always blocks.
+- Pros: no restarts.
+- Cons: measured to never recover in the same session; the batch always blocks.
   Rejected.
 
 ### Use a third-party review API
@@ -67,20 +81,15 @@ occurs.
 - Cons: cost, external dependency, and the data is already reachable through
   the project's own browser. Rejected (same as ADR-014).
 
-### Solve the captcha on a fresh browser profile per window
-
-- Pros: maybe a fresh challenge without rotating.
-- Cons: loses the logged-in session and is not verified; the challenge follows
-  the exit IP, not the profile. Rejected.
-
 ## Consequences
 
-- A big product needs roughly one rotation per 500 reviews; the ZingProxy key's
-  daily rotation quota becomes the throughput limit.
-- The live Chrome must stay reachable while the review job runs: the rotation
-  call reads its cookies and can open a challenge tab for the clearance.
-- The gate state is per exit IP, so an IP rotation also invalidates the
-  verification window of an in-flight page; the scraper retries the page after
-  the renewal.
-- Offline tests cover the renewal paths with a fake browser and a mocked
-  `change_ip`; live verification stays in `docs/review-scraping.md`.
+- Renewal costs about ten seconds (restart + PDP load + captcha) per ~500
+  reviews; IP rotations are reserved for a real ban and stay within the
+  provider quota.
+- The review job owns its profile, so it can restart freely without touching
+  the login session; the product job and the notebook keep working as before.
+- A browser restart resets the page target; the scraper reopens the PDP and
+  retries the page it was gated on.
+- Offline tests cover the renewal paths with a fake browser (restart counter)
+  and a mocked `change_ip`; live verification stays in
+  `docs/review-scraping.md`.
