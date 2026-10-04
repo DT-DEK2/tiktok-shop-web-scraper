@@ -24,9 +24,53 @@ PRODUCT_COMPONENT_TYPES = ("product_info", "product_detail")
 
 BRAND_PROPERTY_NAMES = {"thương hiệu", "thuong hieu", "brand"}
 
+# Raw-record status values (docs/decisions/ADR-016-status-records.md).
+STATUS_OK = "ok"
+STATUS_DELETED = "deleted"
+STATUS_NOT_AVAILABLE_REGION = "not_available_region"
+STATUS_UNAVAILABLE = "unavailable"
+
+# TikTok serves an unavailable product as a component error stub instead of
+# product_info. 23002002 is the observed "get product detail not exist"; the
+# region gate is the PDP's `ec_shop_pdp_pdt_region_error_title` branch.
+DELETED_ERROR_CODE = 23002002
+_NOT_AVAILABLE_MARKERS = ("not available", "unavailable", "not exist")
+_REGION_MARKERS = ("region", "country")
+
 
 class ProductParseError(ValueError):
     """The payload does not contain a parseable ``product_info`` component."""
+
+
+class ProductUnavailableError(ProductParseError):
+    """TikTok answered with an error stub instead of product data.
+
+    The pipeline stores the real status in the raw record (deleted, region
+    locked or another unavailable reason) and keeps the batch going.
+    """
+
+    def __init__(self, product_id: str, error_code: Any, error_message: str) -> None:
+        self.product_id = product_id
+        self.error_code = error_code
+        self.error_message = error_message
+        self.status = classify_product_error(error_code, error_message)
+        super().__init__(
+            f"product {product_id}: TikTok returned error {error_code}: {error_message}"
+        )
+
+
+def classify_product_error(error_code: Any, error_message: str) -> str:
+    """Map a component error stub to a raw-record status value."""
+    if error_code == DELETED_ERROR_CODE:
+        return STATUS_DELETED
+    text = str(error_message or "").lower()
+    if not any(marker in text for marker in _NOT_AVAILABLE_MARKERS):
+        return STATUS_UNAVAILABLE
+    if any(marker in text for marker in _REGION_MARKERS):
+        return STATUS_NOT_AVAILABLE_REGION
+    if "not exist" in text:
+        return STATUS_DELETED
+    return STATUS_UNAVAILABLE
 
 
 def find_pdp_page(payload: dict[str, Any]) -> dict[str, Any]:
@@ -125,9 +169,7 @@ def validate_product_payload(
     if not product_info:
         code = component.get("error_code")
         message = str(component.get("error_message") or "empty product_info")
-        raise ProductParseError(
-            f"product {product_id}: TikTok returned error {code}: {message}"
-        )
+        raise ProductUnavailableError(product_id, code, message)
     return component
 
 

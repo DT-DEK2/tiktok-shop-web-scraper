@@ -97,6 +97,14 @@ uv run pre-commit run --all-files
   `data.components_map[].component_data.product_info` (flat SSR shape, same
   fields as below). No msToken/X-Bogus/X-Tts-Oec-Bsid needed; the page patches
   `window.fetch` (it hides the `Response`), so use XHR. Do not guess endpoints.
+- Every processed product writes one raw record with a `status` field per
+  ADR-016: `ok` plus the payload, `deleted` / `not_available_region` /
+  `unavailable` for TikTok component error stubs (`23002002` = "get product
+  detail not exist" = the product is gone; the stub carries `error_code` and
+  `error_message` and no `data`), or `failed` for exhausted transient errors
+  (retried by the next run). A risk-control block writes no record and stops
+  the batch, and `scrape` exits non-zero only for a block. Raw files without a
+  `status` field are legacy and count as `ok`.
 - Legacy source (`--navigate`): navigate to the product URL and read
   `#__MODERN_ROUTER_DATA__` JSON ->
   `loaderData["(region)/pdp/(product_name_slug$)/(product_id)/page"].page_config.components_map`

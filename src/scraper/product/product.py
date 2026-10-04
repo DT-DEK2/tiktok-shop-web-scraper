@@ -142,6 +142,10 @@ class ProductScraper:
         self.navigate = navigate
         self._captcha_solved = False
 
+    def url_for(self, product_id: str) -> str:
+        """Canonical product URL for this session's region/locale."""
+        return build_product_url(product_id, region=self.region, locale=self.locale)
+
     def scrape(self, product_id: str) -> dict[str, Any]:
         """Return ``{product_id, url, data, html}`` or raise."""
         url = build_product_url(product_id, region=self.region, locale=self.locale)

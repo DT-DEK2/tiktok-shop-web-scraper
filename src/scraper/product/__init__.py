@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from src.scraper.product.parser import (
+    STATUS_DELETED,
+    STATUS_NOT_AVAILABLE_REGION,
+    STATUS_OK,
+    STATUS_UNAVAILABLE,
     ProductParseError,
+    ProductUnavailableError,
+    classify_product_error,
     extract_review_items,
     find_pdp_page,
     find_product_component,
@@ -26,13 +32,19 @@ from src.scraper.product.product_config import (
 
 
 __all__ = [
+    "STATUS_DELETED",
+    "STATUS_NOT_AVAILABLE_REGION",
+    "STATUS_OK",
+    "STATUS_UNAVAILABLE",
     "CaptchaDetectedError",
     "LoginRequiredError",
     "ProductConfigError",
     "ProductParseError",
     "ProductScraper",
+    "ProductUnavailableError",
     "build_product_url",
     "build_shop_url",
+    "classify_product_error",
     "extract_review_items",
     "fetch_product_config",
     "find_pdp_page",

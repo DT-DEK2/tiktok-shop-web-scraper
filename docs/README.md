@@ -42,3 +42,4 @@ is the working contract. Everything that concerns one topic in depth lives here.
 | [ADR-013](decisions/ADR-013-fetch-pdp-h5-api.md) | Fetch PDP data from the page's `pdp_h5` API; navigation is the fallback |
 | [ADR-014](decisions/ADR-014-review-scraping.md) | Collect reviews from the `pdp_h5` review API, newest first with a time watermark |
 | [ADR-015](decisions/ADR-015-split-scraper-by-job.md) | Split `src/scraper` by job: `common/`, `product/`, `review/` |
+| [ADR-016](decisions/ADR-016-status-records.md) | Terminal status in the product raw record; only a block fails a run |
