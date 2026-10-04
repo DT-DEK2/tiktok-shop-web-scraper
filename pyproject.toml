@@ -1,0 +1,64 @@
+[project]
+name = "tiktok-shop-web"
+version = "0.1.0"
+description = "TikTok Shop web scraper: real Chrome over CDP with a local proxy middleware."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "aiocsv>=1.4.0",
+    "aiofiles>=25.1.0",
+    "bs4>=0.0.2",
+    "google-api-core>=2.30.0",
+    "google-api-python-client>=2.190.0",
+    "google-cloud-bigquery>=3.40.1",
+    "google-cloud-storage>=3.9.0",
+    "httpx>=0.28.1",
+    "loguru>=0.7.3",
+    "polars>=1.38.1",
+    "pydantic-settings>=2.13.1",
+    "psycopg[binary,pool]>=3.2.0",
+    "python-dotenv>=1.1.1",
+    "pyyaml>=6.0.2",
+    "tenacity>=9.1.4",
+    "tqdm>=4.67.3",
+    "pandas>=3.0.3",
+    "aiohttp>=3.13.5",
+    "nest-asyncio>=1.6.0",
+    "websocket-client>=1.9.0",
+    "yarl>=1.23.0",
+    "boto3>=1.43.108",
+    "tenon>=0.1.7",
+    "requests>=2.34.2",
+    "curl-cffi>=0.16.3",
+]
+
+[dependency-groups]
+# Tooling and tests only: CI uses these, the Docker image never installs them.
+dev = [
+    "adbc-driver-postgresql>=1.11.0",
+    "duckdb>=1.5.4",
+    "ipykernel>=7.3.0",
+    "pre-commit>=4.3.0",
+    "pyarrow>=24.0.0",
+    "pyright>=1.1",
+    "pytest>=9.0.2",
+    "pytest-asyncio>=1.3.0",
+    "ruff==0.12.9",
+]
+
+[tool.uv]
+# tenon 0.1.7 pins opencv-python==4.5.5.64, a source-only build that is not
+# numpy-2 ABI compatible; the solver only uses stable cv2 APIs (Canny,
+# matchTemplate, cvtColor), so override the pin (ADR-010).
+override-dependencies = ["opencv-python>=4.10"]
+
+[tool.pyright]
+include = ["src", "tests", "scripts"]
+exclude = [".venv", "__pycache__"]
+pythonVersion = "3.12"
+# basic, not strict: see docs/decisions/ADR-002-quality-gate.md. Pin the
+# interpreter so pyright resolves the same way through `uv run` (CI) and when
+# the binary is called directly from the venv.
+typeCheckingMode = "basic"
+venvPath = "."
+venv = ".venv"

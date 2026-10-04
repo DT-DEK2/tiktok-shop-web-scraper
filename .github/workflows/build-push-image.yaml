@@ -1,0 +1,48 @@
+---
+name: Build and Push Docker Image
+on:
+  # Uncomment this part to automatically build and push on every commit
+  # push:
+  #   branches:
+  #     - main  # adjust to your target branch(es)
+
+  # This is for manually triggering the workflow
+  workflow_dispatch:
+    inputs:
+      logLevel:
+        description: Log level
+        required: true
+        default: warning
+      tags:
+        description: Test scenario tags
+        required: false
+env:
+  # REGISTRY: ${{ github.registry }}  # or docker.io, your private registry, etc.
+  IMAGE_NAME: ${{ github.repository }}  # e.g. org/repo
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # needed for ghcr.io
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Generate datetime tag
+        id: datetime
+        run: echo "tag=$(date -u +'%Y%m%d-%H%M%S')" >> "$GITHUB_OUTPUT"
+      - name: Log in to registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.REGISTRY }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}  # use a PAT or registry secret if not ghcr.io
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./docker/Dockerfile
+          push: true
+          tags: |-
+            ${{ secrets.REGISTRY }}/${{ secrets.PROJECT }}/${{ env.IMAGE_NAME }}:latest
+            ${{ secrets.REGISTRY }}/${{ secrets.PROJECT }}/${{ env.IMAGE_NAME }}:${{ steps.datetime.outputs.tag }}
