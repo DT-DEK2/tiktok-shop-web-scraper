@@ -24,9 +24,7 @@ def _scrape(
     monkeypatch.setattr(main_module, "_browser", lambda **kwargs: _DummyBrowser())
     monkeypatch.setattr(main_module, "run_scrape", lambda *args, **kwargs: results)
     monkeypatch.setattr(main_module, "_merge_batch", lambda **kwargs: merge_ok)
-    args = main_module.build_parser().parse_args(
-        ["scrape", "--product-id", "111", "--no-reviews"]
-    )
+    args = main_module.build_parser().parse_args(["scrape", "--product-id", "111"])
     return main_module.cmd_scrape(args)
 
 

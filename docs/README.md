@@ -43,3 +43,4 @@ is the working contract. Everything that concerns one topic in depth lives here.
 | [ADR-014](decisions/ADR-014-review-scraping.md) | Collect reviews from the `pdp_h5` review API, newest first with a time watermark |
 | [ADR-015](decisions/ADR-015-split-scraper-by-job.md) | Split `src/scraper` by job: `common/`, `product/`, `review/` |
 | [ADR-016](decisions/ADR-016-status-records.md) | Terminal status in the product raw record; only a block fails a run |
+| [ADR-017](decisions/ADR-017-separate-review-job.md) | The product scan is product-only; reviews are an explicit `--reviews-only` job |

@@ -53,11 +53,11 @@ class Settings(BaseSettings):
     # 0 keeps the stop-on-captcha behavior.
     captcha_max_attempts: int = 3
 
-    # Reviews/comments (docs/review-scraping.md): fetched in the background from
-    # the product PDP tab, newest first; a rerun stops at the stored time
-    # watermark. A throttle (code 100000) is retried with exponential backoff
-    # and then stops the batch.
-    reviews_enabled: bool = True
+    # Reviews/comments (docs/review-scraping.md): used by the separate
+    # ``scrape --reviews-only`` job. Fetched in the background from the product
+    # PDP tab, newest first; a rerun stops at the stored time watermark. A
+    # throttle (code 100000) is retried with exponential backoff and then stops
+    # the batch.
     review_page_size: int = 100
     review_delay_min: float = 1.0
     review_delay_max: float = 3.0
