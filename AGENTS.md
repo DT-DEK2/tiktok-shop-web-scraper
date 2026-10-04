@@ -124,12 +124,30 @@ uv run pre-commit run --all-files
   `POST /api/shop/pdp_h5/get_product_reviews` via XHR (the page patches
   `window.fetch`) with `{product_id, page_start, page_size, sort_rule,
   review_filter{filter_type, filter_value}}`; `sort_rule=2` is newest first,
-  `page_size=100` works, the response carries `product_reviews`/`has_more`/
+  `page_size=500` works, the response carries `product_reviews`/`has_more`/
   `total_reviews`; a throttle surfaces as HTTP 200 `code: 100000`. The
   implementation plan, flows and risk handling live in `docs/review-scraping.md`.
   Do not guess endpoints. The Android sibling `DT-DEK2/tiktok_shop_app`
   (`docs/pdp_poc_report.md`, `core/capture/scope.py`) lists review/comment
   fragments, but they are app traffic: leads only.
+- Review verification gate (ADR-018): a solved captcha opens a window of a few
+  requests (`page_size=500` -> up to ~1500 reviews per window; 1000 is
+  accepted, 2000 answers empty), then the API answers
+  `code 10000`; reopening the PDP does not re-challenge, but restarting the
+  browser does. The logged-in profile is hard-gated while anonymous profiles
+  get the puzzle, so the review job owns a dedicated profile
+  (`REVIEW_BROWSER_ID`, default 8) behind the proxy and never attaches.
+  `ReviewScraper._renew_gate` solves a visible captcha, else clears the shop
+  cookies/cache/storage and solves the fresh challenge (no logout wall, no
+  profile churn), else restarts the owned browser, else rotates the exit IP
+  through `PROXY_CHANGE_IP_URL` (reserved for a real ban/exception);
+  `REVIEW_GATE_CYCLES` caps renewals per page. Run **one review crawl at a
+  time**: two processes over overlapping ids race on the same review file
+  (seen 2026-10-04), so stop the job before a manual test run.
+- Review completion (ADR-020): `has_more=false` is trusted only when the stored
+  count is close to `total_reviews`; a premature false (seen after a gate
+  renewal) keeps walking pages and two consecutive empty pages end the crawl.
+  A bundle with `complete=false` resumes from `next_page` (ADR-019).
 - Captcha: `#captcha-verify-image`. `src/scraper/common/captcha.py` (ADR-010) solves the
   puzzle/rotate once per page over CDP (`CAPTCHA_MAX_ATTEMPTS`, 0 disables); if the
   solve fails, `CaptchaDetectedError` stops the batch on purpose - a burst deepens
@@ -173,9 +191,9 @@ uv run pre-commit run --all-files
 - English only in code, comments, logs, docs and commits; no emoji, ASCII markers
   (`->`, `[OK]`, `[FAIL]`). Reference code is Vietnamese-commented; do not copy that.
 - Never commit on `main`: branch (`feat/`, `fix/`, ...), conventional commits, PR.
-  The repo has **zero commits and no remote**; the initial branch is `master` while the
-  contract expects `main` + PRs - rename and add the remote before the first push.
-  Pre-commit only checks tracked files, so run it after the first commit.
+  `origin` is set and `main` is the base branch; feature work is stacked as
+  `feat/...` branches with PRs. Pre-commit only checks tracked files, so run it
+  after the first commit.
 - Log through `loguru`, config through `Settings`, `pathlib` over `os.path`,
   timezone-aware datetimes. `gitleaks` scans commits; `.env`, `data/`, `browser_data/`
   and proxy credentials stay out of git.
@@ -184,5 +202,15 @@ uv run pre-commit run --all-files
 - In-flight features keep a living doc under `docs/` with their flow diagrams
   (`docs/review-scraping.md` for reviews); update the flow in the same commit
   whenever behavior, layout or commands change.
+- Keep the configuration surface minimal: add a `Settings` field, a CLI flag or
+  a function parameter only when it is truly needed. Prefer a module constant
+  (tests patch it) or a derived value over a new knob, and keep parameters
+  simple: primitive types with sensible defaults, no option bags.
+- Keep the CLI simple: `scrape` and `capture`, with boolean mode flags
+  (`--reviews-only`, `--navigate`, `--no-attach`, ...) that map to a distinct
+  job; add a subcommand only when the job is genuinely separate.
+- Keep functions small and single-purpose, yet able to process every input
+  source (ids file, local config, R2 config, product URL) without per-source
+  parameters: take the source as one simple argument and derive the rest.
 - Live recon helpers on this box: `google-chrome` 154, Node 24 (`tiktok-signer`), and the
   `chrome-devtools` MCP (anti-bot launch args in titkok-research `opencode.jsonc`).

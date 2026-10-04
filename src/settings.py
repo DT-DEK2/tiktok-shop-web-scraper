@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     proxy_url: str = ""  # ip:port | ip:port:user:pass | http://user:pass@ip:port
     proxy_protocol: ProxyProtocol = ProxyProtocol.HTTP
     proxy_rotate_every: int = 100  # products per Chrome/proxy session
+    # ZingProxy change-ip URL used when the review gate bans the session
+    # (ADR-018); empty disables IP rotation. Needs the live Chrome for the
+    # Cloudflare clearance, so it works while attached (ADR-011).
+    proxy_change_ip_url: str = ""
 
     # R2 (Cloudflare, S3-compatible): product task configs live in
     # s3://<bucket>/configs/product/<name>.json (ADR-009). Empty credentials
@@ -56,13 +60,14 @@ class Settings(BaseSettings):
     # Reviews/comments (docs/review-scraping.md): used by the separate
     # ``scrape --reviews-only`` job. Fetched in the background from the product
     # PDP tab, newest first; a rerun stops at the stored time watermark. A
-    # throttle (code 100000) is retried with exponential backoff and then stops
-    # the batch.
-    review_page_size: int = 100
-    review_delay_min: float = 1.0
-    review_delay_max: float = 3.0
-    review_max_retries: int = 3
-    review_backoff_seconds: float = 5.0
+    # verification gate (code 10000/100000) renews the session (captcha or IP
+    # rotation) up to REVIEW_GATE_CYCLES per page, then stops the batch. Page
+    # pacing and non-gate retries are module constants in reviews.py.
+    review_page_size: int = 500
+    review_gate_cycles: int = 30
+    # Dedicated Chrome profile for the review job: reviews need no login and a
+    # logged-in profile is hard-gated by TikTok (ADR-018).
+    review_browser_id: int = 8
 
     # works for both lowercase & uppercase
     # cli_parse_args is off on purpose: the argparse subcommands in main.py own

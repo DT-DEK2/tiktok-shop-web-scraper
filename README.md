@@ -117,7 +117,7 @@ the page's own `POST /api/shop/pdp_h5/get_product_reviews` (same-origin
 background XHR from the product PDP tab, verified live - see
 `docs/review-scraping.md`). The tab is navigated to the product once, a visible
 captcha is solved, then pages are requested newest first (`sort_rule=2`,
-`page_size=100`, all stars). The stored file keeps the newest `review_time` as a
+`page_size=500`, all stars). The stored file keeps the newest `review_time` as a
 watermark, so a rerun only fetches comments newer than the last run and stops at
 the watermark.
 
@@ -127,9 +127,35 @@ uv run python main.py scrape --reviews-only --limit 5        # review job only
 uv run python main.py scrape --reviews-only --limit 5 --reviews-max-pages 20
 ```
 
-A TikTok throttle (`code: 100000`) is retried with exponential backoff and then
-stops the batch instead of burning the session (`REVIEW_*` settings in
-`.env.example`); an unsolved captcha stops the batch too.
+A refusal that is not the verification gate is retried with exponential backoff
+and then stops the batch instead of burning the session; an unsolved captcha
+stops the batch too.
+
+### Verification gate (review job)
+
+TikTok gates the review API much harder than the product API: a solved captcha
+opens a window of a few requests (up to ~1500 reviews per window at
+`page_size=500`; 1000 is accepted, 2000 answers empty), then
+`code 10000`; the logged-in profile is hard-gated while anonymous profiles get
+the puzzle. The review job therefore owns a dedicated profile
+(`REVIEW_BROWSER_ID`, default 8) behind the proxy and never attaches. On the
+gate `ReviewScraper._renew_gate`
+(`docs/decisions/ADR-018-review-gate-rotation.md`):
+
+- solve a visible captcha first (the cheap path);
+- else clear the shop cookies/cache/storage and reload for a fresh challenge
+  (measured: no logout wall, no profile churn);
+- else restart the owned browser (same profile and IP) as a fallback;
+- else rotate the exit IP through `PROXY_CHANGE_IP_URL` (reserved for a real
+  ban/exception);
+- `REVIEW_GATE_CYCLES` renewals per page before the batch stops.
+
+```dotenv
+PROXY_URL=103.186.66.193:8070:user:pass
+PROXY_CHANGE_IP_URL=https://api.zingproxy.com/open/change-ip/<key>
+REVIEW_BROWSER_ID=8
+REVIEW_GATE_CYCLES=30
+```
 
 ### Bulk jobs (product + review)
 

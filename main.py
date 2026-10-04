@@ -127,7 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _browser(*, no_proxy: bool, attach: bool = True) -> CDPBrowser:
+def _browser(*, no_proxy: bool, attach: bool = True, browser_id: int = 0) -> CDPBrowser:
     """Return the browser session; attach to the live one when available."""
     if attach:
         live = load_live_browser(settings.profile_dir)
@@ -142,6 +142,7 @@ def _browser(*, no_proxy: bool, attach: bool = True) -> CDPBrowser:
                 page_timeout=settings.page_timeout,
             )
     return CDPBrowser(
+        browser_id=browser_id,
         proxy_url="" if no_proxy else settings.proxy_url,
         proxy_protocol=settings.proxy_protocol,
         profile_dir=settings.profile_dir,
@@ -226,7 +227,13 @@ def cmd_scrape(args: argparse.Namespace) -> int:
         return 2
 
     logger.info(f"[start] scraping {len(product_ids)} product(s)")
-    with _browser(no_proxy=args.no_proxy, attach=not args.no_attach) as browser:
+    # The review job owns a dedicated, non-attached profile: reviews need no
+    # login, and a logged-in profile is hard-gated by TikTok (ADR-018).
+    with _browser(
+        no_proxy=args.no_proxy,
+        attach=not args.no_attach and not args.reviews_only,
+        browser_id=settings.review_browser_id if args.reviews_only else 0,
+    ) as browser:
         # Two separate jobs: the product scan is product-only, the review job is
         # the explicit --reviews-only run (docs/decisions/ADR-017).
         scraper = None
@@ -238,13 +245,11 @@ def cmd_scrape(args: argparse.Namespace) -> int:
                 locale=settings.product_locale,
                 data_dir=settings.data_dir,
                 page_size=settings.review_page_size,
-                delay_min=settings.review_delay_min,
-                delay_max=settings.review_delay_max,
                 captcha_attempts=settings.captcha_max_attempts,
                 max_pages=args.reviews_max_pages,
-                max_retries=settings.review_max_retries,
-                backoff_seconds=settings.review_backoff_seconds,
                 page_timeout=settings.page_timeout,
+                change_ip_url=settings.proxy_change_ip_url,
+                gate_cycles=settings.review_gate_cycles,
             )
         else:
             scraper = ProductScraper(
@@ -265,7 +270,9 @@ def cmd_scrape(args: argparse.Namespace) -> int:
             max_retries=settings.max_retries,
             delay_min=settings.request_delay_min,
             delay_max=settings.request_delay_max,
-            rotate_every=settings.proxy_rotate_every,
+            # The review job renews through storage clears; periodic Chrome
+            # restarts only add profile churn there.
+            rotate_every=0 if args.reviews_only else settings.proxy_rotate_every,
             skip_existing=not args.no_skip,
         )
 
