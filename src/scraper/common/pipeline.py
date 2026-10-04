@@ -129,6 +129,7 @@ def run_scrape(
 
         target = raw_path(data_dir, product_id, partition)
         previous = _raw_status(target)
+        fetched = True
         if reviews_only:
             logger.info(f"[reviews-only] {product_id}: skipping the product fetch")
             result = ScrapeResult(
@@ -139,6 +140,7 @@ def run_scrape(
             )
         elif skip_existing and previous in TERMINAL_STATUSES:
             logger.info(f"[skip] {product_id}: already scraped ({previous})")
+            fetched = False
             result = ScrapeResult(
                 product_id=product_id,
                 ok=previous == STATUS_OK,
@@ -167,8 +169,10 @@ def run_scrape(
         if result.blocked:
             logger.warning("[blocked] risk control; stopping the batch")
             break
-        # Pacing: a burst of PDP requests deepens TikTok risk control.
-        time.sleep(random.uniform(delay_min, delay_max))  # noqa: S311
+        # Pacing only between real requests: a batch that skips thousands of
+        # terminal records must not pay the inter-product delay.
+        if fetched:
+            time.sleep(random.uniform(delay_min, delay_max))  # noqa: S311
     return results
 
 

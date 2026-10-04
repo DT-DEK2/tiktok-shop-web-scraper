@@ -97,6 +97,10 @@ uv run pre-commit run --all-files
   `data.components_map[].component_data.product_info` (flat SSR shape, same
   fields as below). No msToken/X-Bogus/X-Tts-Oec-Bsid needed; the page patches
   `window.fetch` (it hides the `Response`), so use XHR. Do not guess endpoints.
+  A `{"code": 10000}` envelope is the verification gate: the scraper solves a
+  visible captcha and retries once; a still-gated request raises
+  `CaptchaDetectedError` = a block (no raw record, batch stops), never a
+  retryable `failed` record.
 - Every processed product writes one raw record with a `status` field per
   ADR-016: `ok` plus the payload, `deleted` / `not_available_region` /
   `unavailable` for TikTok component error stubs (`23002002` = "get product

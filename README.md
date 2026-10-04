@@ -109,7 +109,9 @@ answers with a component error stub (`23002002` = "get product detail not
 exist" = the product is gone), or `failed` for exhausted transient errors. A
 risk-control block writes no record and stops the batch, so a rerun completes
 the set; a rerun skips every terminal record and retries only `failed` ones, and
-the command exits non-zero only for a block.
+the command exits non-zero only for a block. A `{"code": 10000}` envelope is the
+verification gate: the scraper solves a visible captcha and retries once, and a
+still-gated request counts as a block.
 
 ### Reviews/comments
 
