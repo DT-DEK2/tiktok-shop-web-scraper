@@ -6,13 +6,14 @@
 
 ``scrape`` fetches each product through the page's own ``pdp_h5/page_data``
 API from a single ``shop.tiktok.com`` tab (``--navigate`` keeps the legacy
-per-product page flow), collects all reviews through
+per-product page flow) and writes the raw records (plus the page HTML in
+navigate mode) under the weekly partition. The review job is a separate run:
+``scrape --reviews-only`` collects the comments through
 ``pdp_h5/get_product_reviews`` (background XHR from the product PDP,
-docs/review-scraping.md) and writes raw (plus the page HTML in navigate mode)
-and review files under the weekly partition. At the end of the batch the raw
-and review files are folded into size-bounded parts (``data/merge/product/``,
-``data/merge/review/``) and the changed parts are uploaded to R2
-(``s3://<R2_BUCKET_RAW>/product-detail/week=<week>/`` and
+docs/review-scraping.md) without touching the product payloads. At the end of
+the batch the raw and review files are folded into size-bounded parts
+(``data/merge/product/``, ``data/merge/review/``) and the changed parts are
+uploaded to R2 (``s3://<R2_BUCKET_RAW>/product-detail/week=<week>/`` and
 ``.../product-review/week=<week>/``; ``--no-upload`` skips the upload).
 Product ids come from a YAML file, a local product config YAML, or a config
 fetched from R2 (``configs/product/<name>.yaml``, ADR-009); the sources are
@@ -83,11 +84,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--navigate",
         action="store_true",
         help="legacy flow: navigate to each product page instead of the pdp_h5 fetch",
-    )
-    scrape.add_argument(
-        "--no-reviews",
-        action="store_true",
-        help="skip the review/comment pass (it runs by default)",
     )
     scrape.add_argument(
         "--reviews-only",
@@ -230,20 +226,12 @@ def cmd_scrape(args: argparse.Namespace) -> int:
         return 2
 
     logger.info(f"[start] scraping {len(product_ids)} product(s)")
-    reviews_on = args.reviews_only or (settings.reviews_enabled and not args.no_reviews)
     with _browser(no_proxy=args.no_proxy, attach=not args.no_attach) as browser:
+        # Two separate jobs: the product scan is product-only, the review job is
+        # the explicit --reviews-only run (docs/decisions/ADR-017).
         scraper = None
-        if not args.reviews_only:
-            scraper = ProductScraper(
-                browser,
-                region=settings.product_region,
-                locale=settings.product_locale,
-                page_timeout=settings.page_timeout,
-                captcha_attempts=settings.captcha_max_attempts,
-                navigate=args.navigate,
-            )
         review_scraper = None
-        if reviews_on:
+        if args.reviews_only:
             review_scraper = ReviewScraper(
                 browser,
                 region=settings.product_region,
@@ -257,6 +245,15 @@ def cmd_scrape(args: argparse.Namespace) -> int:
                 max_retries=settings.review_max_retries,
                 backoff_seconds=settings.review_backoff_seconds,
                 page_timeout=settings.page_timeout,
+            )
+        else:
+            scraper = ProductScraper(
+                browser,
+                region=settings.product_region,
+                locale=settings.product_locale,
+                page_timeout=settings.page_timeout,
+                captcha_attempts=settings.captcha_max_attempts,
+                navigate=args.navigate,
             )
         results: list[ScrapeResult] = run_scrape(
             product_ids,

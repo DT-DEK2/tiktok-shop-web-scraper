@@ -91,39 +91,37 @@ Risk-control behavior already observed:
 
 ## Flows
 
-### Flow 1 - batch scrape (main.py -> pipeline)
+### Flow 1 - the two jobs (main.py -> pipeline)
 
 ```
-main.py scrape [--no-reviews] [--reviews-only] [--reviews-max-pages N]
-   |
-   +- 1. Collect product ids : --product-id / --ids-file / --config-file / --config-r2
-   +- 2. Open browser       : attach live notebook (ADR-011) or launch Chrome + proxy
-   |
-   +- 3. run_scrape(ids)  -- for each product (0.5-2s delay between products):
+PRODUCT JOB                                   REVIEW JOB
+main.py scrape                                main.py scrape --reviews-only
+   |                                             |
+   +- 1. Collect product ids (same sources)      +- 1. Collect product ids (same sources)
+   +- 2. Open browser: attach notebook (ADR-011) +- 2. Open browser (same)
+   |      or launch Chrome + proxy               |
+   +- 3. run_scrape(ids)                         +- 3. run_scrape(ids)
+        |                                             |
+        +- ProductScraper.scrape(pid)                 +- ReviewScraper.scrape_all(pid)
+        |    +- tab not on shop.tiktok.com?           |    +- navigate tab to the product PDP
+        |    |   -> open shop home once               |    +- XHR get_product_reviews (loop pages)
+        |    +- captcha? -> solver once               |    +- save data/raw/review/<week>/<pid>.json
+        |    +- XHR page_data (1 per product)         |
+        |    +- captcha/verification gate (code       +- blocked? (unsolved captcha / login wall /
+        |    |   10000) -> solve + retry, then stop    |    code 100000 after retries)
+        |    +- save data/raw/product/<week>/<pid>.json     -> stop the batch, rerun later
+        |         with status ok/deleted/...          |
+        |                                             +- batch end: merge review files
+        +- blocked? -> stop the batch                 -> R2 product-review/week=...
+             (terminal statuses keep the batch going)
         |
-        +- [a] ProductScraper.scrape(pid)                (unchanged)
-        |      +- tab not on shop.tiktok.com? -> open shop home once per session
-        |      +- captcha? -> solver once
-        |      +- XHR POST /api/shop/pdp_h5/page_data    (1 request per product)
-        |      +- save data/raw/product/<week>/<pid>.json
-        |
-        +- [b] ReviewScraper.scrape_all(pid)             (new, background)
-        |      +- navigate tab to the product PDP (once per product)
-        |      +- XHR POST /api/shop/pdp_h5/get_product_reviews (loop pages)
-        |      +- save data/raw/review/<week>/<pid>.json
-        |
-        +- [c] blocked? (unsolved captcha / login wall / code 100000 after retries)
-        |      -> stop the batch, rerun later (AGENTS.md convention)
-        |
-        +- [d] batch end:
-               merge product -> data/merge/product/<week>/part-NNNNN.json
-                             -> R2 product-detail/week=<week>/...
-               merge review  -> data/merge/review/<week>/part-NNNNN.json
-                             -> R2 product-review/week=<week>/...
+        +- batch end: merge product files
+             -> R2 product-detail/week=...
 ```
 
-When `skip_existing` skips an already-scraped product, the review step still
-runs (the watermark makes it cheap), so new comments are picked up.
+The product scan never calls the review API; the review job never fetches
+product payloads (`--reviews-only` skips the product step for every id). A
+rerun skips terminal product records and refreshes reviews from the watermark.
 
 ### Flow 2 - review loop (reviews.py)
 
@@ -222,11 +220,12 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 
 ### CLI and settings
 
-- `scrape --no-reviews` (reviews on by default).
-- `scrape --reviews-only` (backfill reviews for products that already have raw).
+- `scrape` (product job): never calls the review API.
+- `scrape --reviews-only` (review job): skips the product step for every id.
 - `scrape --reviews-max-pages N` (0 = all; useful for testing).
-- New settings: `reviews_enabled=True`, `review_page_size=100`,
-  `review_delay_min=1.0`, `review_delay_max=3.0`, `review_max_retries=3`.
+- Settings: `review_page_size=100`, `review_delay_min=1.0`,
+  `review_delay_max=3.0`, `review_max_retries=3` (`REVIEWS_ENABLED` was
+  removed with ADR-017: the review job is explicit).
 
 ### Tests (offline, `tmp_path`, never `data/`)
 
@@ -234,22 +233,24 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
   pagination stops on `has_more`; dedupe by `review_id`; watermark stop;
   `code:100000` backoff/blocked; captcha guard; XHR JS receives `arguments`.
 - `tests/common/test_storage.py`: task-aware paths (`reviews_path`, `merge_dir`).
-- `tests/common/test_pipeline_reviews.py`: product + reviews flow, `--no-reviews`,
-  review block stops the batch.
-- `tests/test_main_reviews.py`: the new CLI flags.
+- `tests/common/test_pipeline_reviews.py`: review-only flow and review block
+  stops the batch.
+- `tests/test_main_reviews.py`: the review CLI flags.
 
 ### Docs
 
 - `AGENTS.md` domain notes point here for the verified endpoint.
 - `README.md` documents the new commands and the data layout.
 - ADR: `docs/decisions/ADR-014-review-scraping.md` (background XHR,
-  newest-first, watermark, stop-on-block).
+  newest-first, watermark, stop-on-block) and
+  `docs/decisions/ADR-017-separate-review-job.md` (the product scan is
+  product-only; reviews are an explicit job).
 
 ## Rollout
 
 1. Small product (`1729635493099702830`, 5 reviews):
-   `uv run python main.py scrape --product-id 1729635493099702830
-   --reviews-max-pages 5 --no-skip`
+   `uv run python main.py scrape --reviews-only --product-id 1729635493099702830
+   --reviews-max-pages 5`
    -> inspect `data/raw/review/<week>/1729635493099702830.json`.
 2. Large product (`1730792491025599396`, 8.6k reviews): run a limited number of
    pages and measure when `code:100000` appears; tune `review_delay_*`.

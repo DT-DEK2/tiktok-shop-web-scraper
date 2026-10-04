@@ -56,15 +56,11 @@ uv run python main.py scrape --product-id 1732501900036507273 --no-proxy
 # Legacy per-product navigation (SSR DOM / __ssrDirect) instead of the API fetch
 uv run python main.py scrape --limit 5 --navigate
 
-# Reviews/comments are collected by default through the background review API
-# (newest first). Cap the pages per product for a quick test:
-uv run python main.py scrape --limit 5 --reviews-max-pages 5
-
-# Refresh only the reviews of ids that were already scraped:
+# The product job never calls the review API; reviews are the explicit job:
 uv run python main.py scrape --reviews-only --limit 5
 
-# Skip the review pass entirely:
-uv run python main.py scrape --limit 5 --no-reviews
+# Cap the review pages per product for a quick test:
+uv run python main.py scrape --reviews-only --limit 5 --reviews-max-pages 5
 
 # Merge raw files locally but skip the R2 upload
 uv run python main.py scrape --limit 5 --no-upload
@@ -113,21 +109,22 @@ the command exits non-zero only for a block. A `{"code": 10000}` envelope is the
 verification gate: the scraper solves a visible captcha and retries once, and a
 still-gated request counts as a block.
 
-### Reviews/comments
+### Reviews/comments (separate job)
 
-Every scrape also collects the product's reviews through the page's own
-`POST /api/shop/pdp_h5/get_product_reviews` (same-origin background XHR from
-the product PDP tab, verified live - see `docs/review-scraping.md`). The tab is
-navigated to the product once, a visible captcha is solved, then pages are
-requested newest first (`sort_rule=2`, `page_size=100`, all stars). The stored
-file keeps the newest `review_time` as a watermark, so a rerun only fetches
-comments newer than the last run and stops at the watermark.
+The review job is its own command (`scrape --reviews-only`, ADR-017): the
+product scan above never calls the review API. It collects the comments through
+the page's own `POST /api/shop/pdp_h5/get_product_reviews` (same-origin
+background XHR from the product PDP tab, verified live - see
+`docs/review-scraping.md`). The tab is navigated to the product once, a visible
+captcha is solved, then pages are requested newest first (`sort_rule=2`,
+`page_size=100`, all stars). The stored file keeps the newest `review_time` as a
+watermark, so a rerun only fetches comments newer than the last run and stops at
+the watermark.
 
 ```bash
-uv run python main.py scrape --limit 5                  # products + reviews
-uv run python main.py scrape --reviews-only --limit 5   # reviews only
-uv run python main.py scrape --limit 5 --reviews-max-pages 20
-uv run python main.py scrape --limit 5 --no-reviews     # skip the review pass
+uv run python main.py scrape --limit 5                       # product job only
+uv run python main.py scrape --reviews-only --limit 5        # review job only
+uv run python main.py scrape --reviews-only --limit 5 --reviews-max-pages 20
 ```
 
 A TikTok throttle (`code: 100000`) is retried with exponential backoff and then
@@ -290,10 +287,10 @@ uv run python scripts/dev/env_check.py
   it is written as raw. The flattened field mapping in `parser.py` follows the
   dataexpress `jobs/tiktokweb` transform but is no longer written as a parsed
   layer.
-- Reviews/comments: every product is complemented with the full review list
-  through the page's own `pdp_h5/get_product_reviews` API (background XHR from
-  the PDP, newest first, time-watermark reruns; `--reviews-only` /
-  `--reviews-max-pages` / `--no-reviews`). Both tasks merge into size-bounded
+- Reviews/comments: a separate job (`scrape --reviews-only`, ADR-017) collects
+  the full review list through the page's own `pdp_h5/get_product_reviews` API
+  (background XHR from the PDP, newest first, time-watermark reruns;
+  `--reviews-max-pages` caps the pages). Both tasks merge into size-bounded
   parts and publish to R2 (`product-detail/`, `product-review/`) - see
   `docs/review-scraping.md` for the verified request/response and the flows.
 - Captcha (`#captcha-verify-image`): the solver ported from tiktok-live
