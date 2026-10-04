@@ -154,8 +154,8 @@ def test_pages_are_fetched_newest_first_and_deduped(tmp_path: Path) -> None:
     browser = FakeBrowser(
         current_url=build_product_url("111"),
         pages=[
-            api_page([review("a", 300), review("b", 200)]),
-            api_page([review("b", 200), review("c", 100)], has_more=False),
+            api_page([review("a", 300), review("b", 200)], total="3"),
+            api_page([review("b", 200), review("c", 100)], has_more=False, total="3"),
         ],
     )
     scraper = _scraper(browser, tmp_path)
@@ -225,7 +225,7 @@ def test_gate_recovers_when_the_renewal_succeeds(
         current_url=build_product_url("111"),
         pages=[
             api_page([], code=10000),
-            api_page([review("a", 1)], has_more=False),
+            api_page([review("a", 1)], has_more=False, total="1"),
         ],
     )
     scraper = _scraper(browser, tmp_path)
@@ -262,7 +262,7 @@ def test_empty_first_page_with_a_total_is_treated_as_a_throttle(tmp_path: Path) 
         current_url=build_product_url("111"),
         pages=[
             api_page([], has_more=False, total="5"),
-            api_page([review("a", 1)], has_more=False),
+            api_page([review("a", 1)], has_more=False, total="1"),
         ],
     )
     scraper = _scraper(browser, tmp_path)
@@ -294,7 +294,7 @@ def test_a_solved_captcha_runs_the_review_pass(
 ) -> None:
     browser = FakeBrowser(
         current_url=build_product_url("111"),
-        pages=[api_page([review("a", 1)], has_more=False)],
+        pages=[api_page([review("a", 1)], has_more=False, total="1")],
         captcha=True,
     )
 
@@ -459,7 +459,7 @@ def test_success_payload_without_a_code_field(tmp_path: Path) -> None:
 def test_transient_navigation_error_is_retried(tmp_path: Path) -> None:
     browser = FakeBrowser(
         current_url=build_product_url("111"),
-        pages=[api_page([review("a", 1)], has_more=False)],
+        pages=[api_page([review("a", 1)], has_more=False, total="1")],
         js_errors=1,
     )
     scraper = _scraper(browser, tmp_path)
@@ -499,7 +499,7 @@ def test_rerun_resumes_from_the_saved_page(tmp_path: Path) -> None:
     save_json_atomic(reviews_path(str(tmp_path), "111", WEEK), previous)
     browser = FakeBrowser(
         current_url=build_product_url("111"),
-        pages=[api_page([review("b", 100)], has_more=False)],
+        pages=[api_page([review("b", 100)], has_more=False, total="2")],
     )
     scraper = _scraper(browser, tmp_path)
 
@@ -509,3 +509,50 @@ def test_rerun_resumes_from_the_saved_page(tmp_path: Path) -> None:
     assert body["page_start"] == 3  # resumed, not page 1
     assert bundle["complete"] is True
     assert [item["review_id"] for item in bundle["reviews"]] == ["a", "b"]
+
+
+def test_premature_has_more_false_keeps_walking(tmp_path: Path) -> None:
+    browser = FakeBrowser(
+        current_url=build_product_url("111"),
+        pages=[
+            api_page(
+                [review(f"a{index}", 1000 - index) for index in range(60)],
+                total="100",
+            ),
+            api_page(
+                [review(f"b{index}", 900 - index) for index in range(30)],
+                has_more=False,
+                total="100",
+            ),
+            api_page(
+                [review(f"c{index}", 800 - index) for index in range(10)],
+                has_more=False,
+                total="100",
+            ),
+        ],
+    )
+    scraper = _scraper(browser, tmp_path)
+
+    bundle = scraper.scrape_all("111")
+
+    assert len(browser.review_calls()) == 3
+    assert bundle["complete"] is True
+    assert len(bundle["reviews"]) == 100
+
+
+def test_two_empty_pages_end_the_crawl(tmp_path: Path) -> None:
+    browser = FakeBrowser(
+        current_url=build_product_url("111"),
+        pages=[
+            api_page([review("a", 300)], total="3"),
+            api_page([], total="3"),
+            api_page([], total="3"),
+        ],
+    )
+    scraper = _scraper(browser, tmp_path)
+
+    bundle = scraper.scrape_all("111")
+
+    assert len(browser.review_calls()) == 3
+    assert bundle["complete"] is True
+    assert [item["review_id"] for item in bundle["reviews"]] == ["a"]

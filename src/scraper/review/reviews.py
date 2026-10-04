@@ -62,6 +62,13 @@ VERIFICATION_CODES = frozenset({10000, 100000})
 FIRST_PAGE = 1
 PAGE_DELAY_MIN_SECONDS = 0.2
 PAGE_DELAY_MAX_SECONDS = 0.5
+
+# `has_more=false` can arrive before the list is exhausted (observed after a
+# gate renewal). It is trusted only when the stored count is close to the
+# reported total; an empty answer ends the crawl after a second one.
+TRUNCATION_RATIO = 0.98
+TRUNCATION_MIN_GAP = 5
+EMPTY_PAGE_LIMIT = 2
 # Non-gate refusals (rare): exponential backoff, then block.
 RETRY_MAX_ATTEMPTS = 3
 RETRY_BACKOFF_SECONDS = 5.0
@@ -159,6 +166,7 @@ class ReviewScraper:
         total_reviews = previous.get("total_reviews")
         newest = watermark
         complete = False
+        empty_pages = 0
         try:
             while True:
                 payload = self._fetch_page(product_id, page_start)
@@ -167,45 +175,55 @@ class ReviewScraper:
                     for item in _as_list(payload.get("product_reviews"))
                     if isinstance(item, dict)
                 ]
-                _absorb_items(items, seen, collected, previous_complete, watermark)
                 if payload.get("total_reviews") is not None:
                     total_reviews = payload.get("total_reviews")
-                page_newest = _newest_review_time(items)
-                if page_newest is not None and (newest is None or page_newest > newest):
-                    newest = page_newest
-
-                complete = not payload.get("has_more")
+                if items:
+                    empty_pages = 0
+                    _absorb_items(items, seen, collected, previous_complete, watermark)
+                    page_newest = _newest_review_time(items)
+                    if page_newest is not None and (
+                        newest is None or page_newest > newest
+                    ):
+                        newest = page_newest
+                else:
+                    empty_pages += 1
                 if previous_complete and _page_older_than(items, watermark):
                     logger.debug(
                         f"[reviews] {product_id}: watermark reached on page {page_start}"
                     )
                     complete = True
                     break
-                if complete:
+                # A premature `has_more=false` (seen after a gate renewal) must
+                # not cut the crawl: keep walking while the stored count is
+                # clearly below the reported total; two empty pages mean the
+                # list is really exhausted.
+                if empty_pages >= EMPTY_PAGE_LIMIT or (
+                    not payload.get("has_more")
+                    and not _looks_truncated(previous_reviews, collected, total_reviews)
+                ):
+                    complete = True
                     break
                 if self.max_pages > 0 and page_start >= self.max_pages:
                     complete = False
                     break
                 page_start += 1
-                self._save_bundle(
+                self._save_partial(
                     product_id,
                     previous_reviews,
                     collected,
                     total_reviews,
                     newest,
-                    next_page=page_start,
-                    complete=False,
+                    page_start,
                 )
                 _page_pause()
         except Exception:
-            self._save_bundle(
+            self._save_partial(
                 product_id,
                 previous_reviews,
                 collected,
                 total_reviews,
                 newest,
-                next_page=page_start,
-                complete=False,
+                page_start,
             )
             raise
 
@@ -233,6 +251,26 @@ class ReviewScraper:
             return FIRST_PAGE
         logger.info(f"[reviews] {product_id}: resuming at page {resume_page}")
         return resume_page
+
+    def _save_partial(
+        self,
+        product_id: str,
+        previous_reviews: list[Any],
+        collected: list[dict[str, Any]],
+        total_reviews: Any,
+        newest: int | None,
+        page_start: int,
+    ) -> None:
+        """Save a partial bundle so a rerun resumes from ``page_start``."""
+        self._save_bundle(
+            product_id,
+            previous_reviews,
+            collected,
+            total_reviews,
+            newest,
+            next_page=page_start,
+            complete=False,
+        )
 
     def _save_bundle(
         self,
@@ -614,6 +652,19 @@ def _absorb_items(
 
 def _page_pause() -> None:
     time.sleep(random.uniform(PAGE_DELAY_MIN_SECONDS, PAGE_DELAY_MAX_SECONDS))  # noqa: S311
+
+
+def _looks_truncated(
+    previous_reviews: list[Any],
+    collected: list[dict[str, Any]],
+    total_reviews: Any,
+) -> bool:
+    """True when the stored reviews are clearly below the reported total."""
+    total = _to_int(total_reviews)
+    if total is None or total <= 0:
+        return False
+    stored = len(previous_reviews) + len(collected)
+    return total - stored >= TRUNCATION_MIN_GAP and stored < total * TRUNCATION_RATIO
 
 
 def _page_older_than(items: list[dict[str, Any]], watermark: int | None) -> bool:

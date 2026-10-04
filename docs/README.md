@@ -46,3 +46,4 @@ is the working contract. Everything that concerns one topic in depth lives here.
 | [ADR-017](decisions/ADR-017-separate-review-job.md) | The product scan is product-only; reviews are an explicit `--reviews-only` job |
 | [ADR-018](decisions/ADR-018-review-gate-rotation.md) | Review gate renews through captcha windows and ZingProxy IP rotation |
 | [ADR-019](decisions/ADR-019-review-resume-cursor.md) | Review crawls resume from a page cursor (`complete` / `next_page`) |
+| [ADR-020](decisions/ADR-020-review-completion-detection.md) | Review completion is judged by `total_reviews`, not by `has_more` |

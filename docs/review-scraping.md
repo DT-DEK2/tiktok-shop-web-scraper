@@ -159,7 +159,9 @@ scrape_all(product_id)
      |   +- save the partial bundle (complete=false, next_page=page+1)
      |   |
      |   +- page entirely older than the watermark -> break (nothing new)
-     |   +- has_more == false -> break (complete=true)
+     |   +- has_more == false and stored ~ total -> break (complete=true)
+     |   +- has_more == false but stored << total -> keep walking
+     |   +- two consecutive empty pages -> break (complete=true)
      |   +- page_start += 1; sleep(~0.2-0.5s jitter)
      |
      +- save data/raw/review/<week>/<pid>.json
@@ -170,6 +172,9 @@ scrape_all(product_id)
 A blocked crawl keeps its partial bundle (`complete=false`, `next_page` = the
 gated page); the next run resumes there instead of walking page 1 again
 (ADR-019). A complete bundle refreshes from page 1 and stops at the watermark.
+A `has_more=false` answer is trusted only when the stored count is close to
+`total_reviews`; a premature false (seen after a gate renewal) keeps walking
+and two consecutive empty pages end the crawl (ADR-020).
 
 ### Verification gate (ADR-018)
 
@@ -273,9 +278,9 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 ### Tests (offline, `tmp_path`, never `data/`)
 
 - `tests/review/test_reviews.py` with a `FakeBrowser` (like `tests/product/test_product_fetch.py`):
-  pagination stops on `has_more`; dedupe by `review_id`; watermark stop;
-  gate renewal paths (captcha, rotation with a mocked `change_ip`, cycle cap);
-  captcha guard; XHR JS receives `arguments`.
+  pagination stop rules (premature `has_more`, empty pages, watermark); dedupe
+  by `review_id`; gate renewal paths (captcha, rotation with a mocked
+  `change_ip`, cycle cap); captcha guard; XHR JS receives `arguments`.
 - `tests/common/test_storage.py`: task-aware paths (`reviews_path`, `merge_dir`).
 - `tests/common/test_pipeline_reviews.py`: review-only flow and review block
   stops the batch.
@@ -288,9 +293,11 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - ADR: `docs/decisions/ADR-014-review-scraping.md` (background XHR,
   newest-first, watermark, stop-on-block),
   `docs/decisions/ADR-017-separate-review-job.md` (the product scan is
-  product-only; reviews are an explicit job) and
+  product-only; reviews are an explicit job),
   `docs/decisions/ADR-018-review-gate-rotation.md` (captcha windows + ZingProxy
-  rotation).
+  rotation), `docs/decisions/ADR-019-review-resume-cursor.md` (partial bundle +
+  `next_page`) and `docs/decisions/ADR-020-review-completion-detection.md`
+  (trust `has_more` only near the total).
 
 ## Rollout
 
