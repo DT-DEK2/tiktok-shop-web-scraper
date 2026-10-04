@@ -30,8 +30,8 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from src.scraper.captcha import ensure_no_captcha
-from src.scraper.parser import (
+from src.scraper.common.captcha import ensure_no_captcha
+from src.scraper.product.parser import (
     ProductParseError,
     find_product_component,
     validate_product_payload,

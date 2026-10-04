@@ -32,18 +32,18 @@ from pathlib import Path
 from dotenv import load_dotenv
 from loguru import logger
 
-from src.scraper.capture import NetworkCapture
-from src.scraper.live_session import load_live_browser
-from src.scraper.merge import (
+from src.scraper.common.capture import NetworkCapture
+from src.scraper.common.live_session import load_live_browser
+from src.scraper.common.merge import (
     PRODUCT_DATASET,
     REVIEW_DATASET,
     MergeError,
     merge_and_upload,
 )
-from src.scraper.pipeline import ScrapeResult, load_product_ids, run_scrape
-from src.scraper.product import ProductScraper
-from src.scraper.product_config import fetch_product_config, load_product_config
-from src.scraper.reviews import ReviewScraper
+from src.scraper.common.pipeline import ScrapeResult, load_product_ids, run_scrape
+from src.scraper.product.product import ProductScraper
+from src.scraper.product.product_config import fetch_product_config, load_product_config
+from src.scraper.review.reviews import ReviewScraper
 from src.settings import settings
 from src.utils.browser.session import CDPBrowser
 from src.utils.r2 import R2Error, client_from_settings

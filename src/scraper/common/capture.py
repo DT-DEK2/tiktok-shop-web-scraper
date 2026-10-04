@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from src.scraper.storage import capture_dir, save_json_atomic
+from src.scraper.common.storage import capture_dir, save_json_atomic
 from src.utils.browser.errors import ChromeError
 
 

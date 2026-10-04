@@ -41,3 +41,4 @@ is the working contract. Everything that concerns one topic in depth lives here.
 | [ADR-012](decisions/ADR-012-drop-parsed-merge-raw-to-r2.md) | Drop the parsed layer; merge raw per batch and publish to `tiktok-raw` |
 | [ADR-013](decisions/ADR-013-fetch-pdp-h5-api.md) | Fetch PDP data from the page's `pdp_h5` API; navigation is the fallback |
 | [ADR-014](decisions/ADR-014-review-scraping.md) | Collect reviews from the `pdp_h5` review API, newest first with a time watermark |
+| [ADR-015](decisions/ADR-015-split-scraper-by-job.md) | Split `src/scraper` by job: `common/`, `product/`, `review/` |

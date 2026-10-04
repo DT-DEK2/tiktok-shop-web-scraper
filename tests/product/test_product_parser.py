@@ -1,6 +1,6 @@
 import pytest
 
-from src.scraper.parser import (
+from src.scraper.product.parser import (
     ProductParseError,
     extract_review_items,
     find_product_component,

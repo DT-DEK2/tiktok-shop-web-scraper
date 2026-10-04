@@ -2,7 +2,7 @@ import re
 
 from pathlib import Path
 
-from src.scraper.storage import (
+from src.scraper.common.storage import (
     html_path,
     merge_dir,
     merge_manifest_path,

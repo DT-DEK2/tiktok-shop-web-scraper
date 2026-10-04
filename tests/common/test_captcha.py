@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.scraper import captcha
+from src.scraper.common import captcha
 
 
 class FakeBrowser:

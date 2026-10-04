@@ -12,14 +12,7 @@ import yaml
 
 from loguru import logger
 
-from src.scraper.parser import ProductParseError
-from src.scraper.product import (
-    CaptchaDetectedError,
-    LoginRequiredError,
-    ProductScraper,
-)
-from src.scraper.reviews import ReviewScraper, ReviewsBlockedError
-from src.scraper.storage import (
+from src.scraper.common.storage import (
     html_path,
     raw_path,
     reviews_path,
@@ -27,6 +20,13 @@ from src.scraper.storage import (
     save_text_atomic,
     week_partition,
 )
+from src.scraper.product.parser import ProductParseError
+from src.scraper.product.product import (
+    CaptchaDetectedError,
+    LoginRequiredError,
+    ProductScraper,
+)
+from src.scraper.review.reviews import ReviewScraper, ReviewsBlockedError
 from src.utils.browser.errors import ChromeError
 
 

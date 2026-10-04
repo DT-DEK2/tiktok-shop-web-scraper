@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from src.scraper.merge import (
+from src.scraper.common.merge import (
     REVIEW_DATASET,
     MergeError,
     merge_and_upload,
     merge_raw_files,
     r2_key,
 )
-from src.scraper.storage import (
+from src.scraper.common.storage import (
     merge_manifest_path,
     merge_part_path,
     raw_path,

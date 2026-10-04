@@ -18,11 +18,12 @@ scrape product data, including **all product comments/reviews**. Owner constrain
   proxy + Chrome), `element.py`, `errors.py`.
 - `src/utils/proxy/` -> `transport_async.py` (local proxy server), `protocol.py` (wire
   helpers), `url.py` (`parse_proxy_url`).
-- `src/scraper/` -> `parser.py` (pure, unit-tested), `product.py` (PDP flow),
-  `capture.py` (endpoint discovery), `pipeline.py` (batch + storage),
-  `merge.py` (raw/review merge + R2 publish), `reviews.py` (background
-  review/comment scraper), `product_config.py` (task config
-  loading/validation), `captcha.py` (puzzle/rotate solver over CDP, ADR-010).
+- `src/scraper/` -> `common/` (`captcha.py` puzzle/rotate solver, ADR-010;
+  `capture.py` endpoint discovery; `live_session.py` attach hand-off;
+  `merge.py` merge + R2 publish; `pipeline.py` batch runner; `storage.py`
+  weekly layout), `product/` (`parser.py` pure unit-tested, `product.py` PDP
+  flow, `product_config.py` task config loading), `review/` (`reviews.py`
+  background comment scraper).
 - `configs/product_ids.yaml` -> input ids (YAML fallback). `configs/product/` ->
   product configs mirrored from R2 at runtime (gitignored, ADR-009).
   `scripts/build_product_config.py` -> publishes a config from silver to R2.
@@ -115,7 +116,7 @@ uv run pre-commit run --all-files
   Do not guess endpoints. The Android sibling `DT-DEK2/tiktok_shop_app`
   (`docs/pdp_poc_report.md`, `core/capture/scope.py`) lists review/comment
   fragments, but they are app traffic: leads only.
-- Captcha: `#captcha-verify-image`. `src/scraper/captcha.py` (ADR-010) solves the
+- Captcha: `#captcha-verify-image`. `src/scraper/common/captcha.py` (ADR-010) solves the
   puzzle/rotate once per page over CDP (`CAPTCHA_MAX_ATTEMPTS`, 0 disables); if the
   solve fails, `CaptchaDetectedError` stops the batch on purpose - a burst deepens
   TikTok risk control. A solved captcha on a flagged direct session lands on the
@@ -126,7 +127,7 @@ uv run pre-commit run --all-files
 - www.tiktok.com trade tokens (msToken, X-Bogus/X-Gnarly) may not apply to the shop host;
   verify with a capture before building a signer.
 - Partition is the **Monday of the current week** (`week_partition()` in
-  `src/scraper/storage.py`); layout is `data/raw/<task>/<week>/` and
+  `src/scraper/common/storage.py`); layout is `data/raw/<task>/<week>/` and
   `data/merge/<task>/<week>/` with `<task>` = `product` / `review`
   (`data/html/product/<week>/` only in `--navigate` mode).
 - After each `scrape` batch `merge.py` folds the new `raw/<task>/<week>/*.json`

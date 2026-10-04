@@ -1,34 +1,31 @@
-from src.scraper.captcha import ensure_no_captcha, wait_for_captcha
-from src.scraper.capture import NetworkCapture, load_capture
-from src.scraper.merge import (
+from src.scraper.common.captcha import ensure_no_captcha, wait_for_captcha
+from src.scraper.common.capture import NetworkCapture, load_capture
+from src.scraper.common.merge import (
     MergeError,
     MergeReport,
     merge_and_upload,
     merge_raw_files,
     upload_merged,
 )
-from src.scraper.parser import (
-    ProductParseError,
-    extract_review_items,
-    find_pdp_page,
-    find_product_component,
-    parse_product,
-    validate_product_payload,
-)
-from src.scraper.pipeline import ScrapeResult, load_product_ids, run_scrape
+from src.scraper.common.pipeline import ScrapeResult, load_product_ids, run_scrape
 from src.scraper.product import (
     CaptchaDetectedError,
     LoginRequiredError,
+    ProductConfigError,
+    ProductParseError,
     ProductScraper,
     build_product_url,
     build_shop_url,
-    is_login_wall,
-)
-from src.scraper.product_config import (
-    ProductConfigError,
+    extract_review_items,
     fetch_product_config,
+    find_pdp_page,
+    find_product_component,
+    is_login_wall,
     load_product_config,
+    parse_product,
+    validate_product_payload,
 )
+from src.scraper.review import ReviewScraper, ReviewsBlockedError
 
 
 __all__ = [
@@ -40,6 +37,8 @@ __all__ = [
     "ProductConfigError",
     "ProductParseError",
     "ProductScraper",
+    "ReviewScraper",
+    "ReviewsBlockedError",
     "ScrapeResult",
     "build_product_url",
     "build_shop_url",

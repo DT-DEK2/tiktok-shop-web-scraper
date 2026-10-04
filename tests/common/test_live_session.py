@@ -6,8 +6,8 @@ import json
 
 from typing import TYPE_CHECKING
 
-from src.scraper import live_session
-from src.scraper.live_session import (
+from src.scraper.common import live_session
+from src.scraper.common.live_session import (
     LiveBrowser,
     clear_live_browser,
     load_live_browser,

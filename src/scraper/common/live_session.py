@@ -17,7 +17,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from src.scraper.storage import save_json_atomic
+from src.scraper.common.storage import save_json_atomic
 
 
 LIVE_STATE_FILE = "live_browser.json"
