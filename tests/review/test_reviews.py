@@ -165,12 +165,14 @@ def test_pages_are_fetched_newest_first_and_deduped(tmp_path: Path) -> None:
     assert [item["review_id"] for item in bundle["reviews"]] == ["a", "b", "c"]
     assert bundle["fetched_reviews"] == 3
     assert bundle["newest_review_time"] == 300
+    assert bundle["complete"] is True
+    assert bundle["next_page"] == 3
     stored = json.loads(
         reviews_path(str(tmp_path), "111", WEEK).read_text(encoding="utf-8")
     )
     assert stored == bundle
     body = json.loads(browser.review_calls()[0][1])
-    assert body["page_size"] == 100
+    assert body["page_size"] == 500
     assert body["sort_rule"] == 2
     assert body["review_filter"] == {"filter_type": 1, "filter_value": 6}
 
@@ -199,6 +201,8 @@ def test_rerun_stops_at_the_time_watermark(tmp_path: Path) -> None:
     assert bundle["fetched_reviews"] == 1
     assert [item["review_id"] for item in bundle["reviews"]] == ["new1", "old"]
     assert bundle["newest_review_time"] == 300
+    assert bundle["complete"] is True
+    assert bundle["next_page"] == 3
 
 
 def test_hard_ban_blocks_without_a_renewal(tmp_path: Path) -> None:
@@ -463,3 +467,45 @@ def test_transient_navigation_error_is_retried(tmp_path: Path) -> None:
     bundle = scraper.scrape_all("111")
 
     assert bundle["fetched_reviews"] == 1
+
+
+def test_blocked_crawl_saves_a_resume_cursor(tmp_path: Path) -> None:
+    browser = FakeBrowser(
+        current_url=build_product_url("111"),
+        pages=[api_page([review("a", 300)]), api_page([], code=10000)],
+    )
+    scraper = _scraper(browser, tmp_path)
+
+    with pytest.raises(ReviewsBlockedError):
+        scraper.scrape_all("111")
+
+    stored = json.loads(
+        reviews_path(str(tmp_path), "111", WEEK).read_text(encoding="utf-8")
+    )
+    assert stored["complete"] is False
+    assert stored["next_page"] == 2
+    assert [item["review_id"] for item in stored["reviews"]] == ["a"]
+
+
+def test_rerun_resumes_from_the_saved_page(tmp_path: Path) -> None:
+    previous = {
+        "product_id": "111",
+        "complete": False,
+        "next_page": 3,
+        "total_reviews": "5",
+        "newest_review_time": 300,
+        "reviews": [review("a", 300)],
+    }
+    save_json_atomic(reviews_path(str(tmp_path), "111", WEEK), previous)
+    browser = FakeBrowser(
+        current_url=build_product_url("111"),
+        pages=[api_page([review("b", 100)], has_more=False)],
+    )
+    scraper = _scraper(browser, tmp_path)
+
+    bundle = scraper.scrape_all("111")
+
+    body = json.loads(browser.review_calls()[0][1])
+    assert body["page_start"] == 3  # resumed, not page 1
+    assert bundle["complete"] is True
+    assert [item["review_id"] for item in bundle["reviews"]] == ["a", "b"]

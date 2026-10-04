@@ -117,7 +117,7 @@ the page's own `POST /api/shop/pdp_h5/get_product_reviews` (same-origin
 background XHR from the product PDP tab, verified live - see
 `docs/review-scraping.md`). The tab is navigated to the product once, a visible
 captcha is solved, then pages are requested newest first (`sort_rule=2`,
-`page_size=100`, all stars). The stored file keeps the newest `review_time` as a
+`page_size=500`, all stars). The stored file keeps the newest `review_time` as a
 watermark, so a rerun only fetches comments newer than the last run and stops at
 the watermark.
 
@@ -134,7 +134,8 @@ stops the batch too.
 ### Verification gate (review job)
 
 TikTok gates the review API much harder than the product API: a solved captcha
-opens a window of about five requests (500 reviews at `page_size=100`), then
+opens a window of a few requests (up to ~1500 reviews per window at
+`page_size=500`; 1000 is accepted, 2000 answers empty), then
 `code 10000`; the logged-in profile is hard-gated while anonymous profiles get
 the puzzle. The review job therefore owns a dedicated profile
 (`REVIEW_BROWSER_ID`, default 8) behind the proxy and never attaches. On the

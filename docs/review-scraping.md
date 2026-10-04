@@ -23,7 +23,7 @@ POST /api/shop/pdp_h5/get_product_reviews
 {
   "product_id": "1730792491025599396",
   "page_start": 1,
-  "page_size": 100,
+  "page_size": 500,
   "sort_rule": 2,
   "review_filter": {"filter_type": 1, "filter_value": 6}
 }
@@ -60,7 +60,7 @@ Verified live:
 
 - `page_start` is 1-based; page 1 and page 2 do not overlap; `sort_rule=2`
   returns `review_time` in descending order.
-- `page_size=100` works (`>100` not tested, 100 is enough).
+- `page_size=500` is the default; 1000 is accepted (1000 items) and 2000 answers an empty payload, so 500 stays the safe maximum.
 - Test products: `1730792491025599396` = 8,649 reviews (87 pages at size 100);
   `1729635493099702830` = 5 reviews.
 - Current config: 110 products, about 33,091 reviews -> about 331 requests,
@@ -135,7 +135,7 @@ scrape_all(product_id)
    +- page_start = 1, seen_ids = {}, collected = []
    |
    +- LOOP: XHR POST /api/shop/pdp_h5/get_product_reviews
-     |    body = {product_id, page_start, page_size: 100,
+     |    body = {product_id, page_start, page_size: 500,
      |            sort_rule: 2,                          (newest first)
      |            review_filter: {filter_type: 1, filter_value: 6}}
      |
@@ -156,22 +156,27 @@ scrape_all(product_id)
      |   |     -> retries exhausted -> ReviewsBlockedError
      |   |
      |   +- append product_reviews[] to collected, dedupe by review_id
+     |   +- save the partial bundle (complete=false, next_page=page+1)
      |   |
      |   +- page entirely older than the watermark -> break (nothing new)
-     |   +- has_more == false -> break
+     |   +- has_more == false -> break (complete=true)
      |   +- page_start += 1; sleep(~0.2-0.5s jitter)
      |
      +- save data/raw/review/<week>/<pid>.json
-          {scraped_at, total_reviews, fetched_reviews,
-           reviews: [ newest first, deduped ]}
+          {complete, next_page, total_reviews, fetched_reviews,
+           newest_review_time, reviews: [ newest first, deduped ]}
 ```
+
+A blocked crawl keeps its partial bundle (`complete=false`, `next_page` = the
+gated page); the next run resumes there instead of walking page 1 again
+(ADR-019). A complete bundle refreshes from page 1 and stops at the watermark.
 
 ### Verification gate (ADR-018)
 
 Measured live 2026-10-04:
 
-- a solved captcha opens a window of about **five requests** (page_size 100 ->
-  500 reviews), then the envelope answers `code 10000`;
+- a solved captcha opens a window of a few requests (page_size 500 ->
+  up to ~1500 reviews per window), then the envelope answers `code 10000`;
 - reopening the PDP in the same browser session does not re-challenge, but
   **restarting the browser** (same profile, same IP) produces a fresh captcha
   and a new window - the cheap renewal;
@@ -228,7 +233,7 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - `REVIEWS_API_PATH = "/api/shop/pdp_h5/get_product_reviews"`.
 - `REVIEWS_XHR_JS`: XHR helper following `_FETCH_PDP_JS` (arguments =
   `[apiPath, body]`).
-- `ReviewScraper(browser, *, page_size=100, sort_rule=2, filter_type=1,
+- `ReviewScraper(browser, *, page_size=500, sort_rule=2, filter_type=1,
   filter_value=6, delay_min, delay_max, captcha_attempts, max_pages=0,
   change_ip_url="", gate_cycles=30)`:
   - `scrape_all(product_id) -> dict`.
@@ -260,7 +265,7 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - `scrape` (product job): never calls the review API.
 - `scrape --reviews-only` (review job): skips the product step for every id.
 - `scrape --reviews-max-pages N` (0 = all; useful for testing).
-- Settings: `review_page_size=100`, `review_gate_cycles=30`,
+- Settings: `review_page_size=500`, `review_gate_cycles=30`,
   `review_browser_id=8` (dedicated profile) and `proxy_change_ip_url` (empty
   disables rotation; `REVIEWS_ENABLED` was removed with ADR-017). Page pacing
   and non-gate retries are module constants in `reviews.py`, not settings.
@@ -304,7 +309,7 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - `code:100000` may be a temporary throttle or a longer-lived per-session gate;
   rollout steps 1-2 measure it. The design backs off and stops instead of
   hammering.
-- `page_size > 100` is untested; 100 is the chosen default.
+- `page_size` above 1000 is untested; 500 is the chosen default (1000 is accepted, 2000 answers an empty payload).
 - The PDP requirement for reviews is a design choice; if a later recon shows
   the endpoint also works from the home tab, the extra navigation can be
   dropped.

@@ -59,6 +59,7 @@ ALL_STARS = 6
 VERIFICATION_CODES = frozenset({10000, 100000})
 # Pages inside a verification window are fetched back-to-back with a tiny
 # jitter; pacing between products belongs to the batch runner.
+FIRST_PAGE = 1
 PAGE_DELAY_MIN_SECONDS = 0.2
 PAGE_DELAY_MAX_SECONDS = 0.5
 # Non-gate refusals (rare): exponential backoff, then block.
@@ -107,7 +108,7 @@ class ReviewScraper:
         locale: str = "en",
         data_dir: str = "data",
         partition: str | None = None,
-        page_size: int = 100,
+        page_size: int = 500,
         captcha_attempts: int = 3,
         max_pages: int = 0,
         page_timeout: int = 30,
@@ -132,14 +133,22 @@ class ReviewScraper:
     # ------------------------------------------------------------------
 
     def scrape_all(self, product_id: str) -> dict[str, Any]:
-        """Fetch the new reviews, merge them into the stored file and return it."""
+        """Fetch the new reviews, merge them into the stored file and return it.
+
+        A crawl interrupted by a block saves a partial bundle (``complete:
+        false``, ``next_page``) so a rerun resumes from the gated page instead
+        of walking the first pages again (ADR-019). A completed bundle refreshes
+        from page 1 and stops at the stored watermark.
+        """
         self._ensure_pdp(product_id)
         previous = self._load_previous(product_id)
-        watermark = _to_int(previous.get("newest_review_time"))
         previous_reviews = previous.get("reviews")
         previous_reviews = (
             previous_reviews if isinstance(previous_reviews, list) else []
         )
+        previous_complete = previous.get("complete", True) is not False
+        watermark = _to_int(previous.get("newest_review_time"))
+        page_start = self._resume_page(product_id, previous, previous_complete)
 
         collected: list[dict[str, Any]] = []
         seen: set[str] = {
@@ -149,64 +158,108 @@ class ReviewScraper:
         }
         total_reviews = previous.get("total_reviews")
         newest = watermark
-        page_start = 1
-        while True:
-            payload = self._fetch_page(product_id, page_start)
-            items = [
-                item
-                for item in _as_list(payload.get("product_reviews"))
-                if isinstance(item, dict)
-            ]
-            for item in items:
-                review_id = str(item.get("review_id") or "")
-                if review_id and review_id in seen:
-                    continue
-                # Only items at or above the watermark are new; older ones were
-                # stored by the previous run (the watermark is the stop point).
-                item_time = _review_time(item)
-                if (
-                    watermark is not None
-                    and item_time is not None
-                    and item_time < watermark
-                ):
-                    continue
-                if review_id:
-                    seen.add(review_id)
-                collected.append(item)
-            if payload.get("total_reviews") is not None:
-                total_reviews = payload.get("total_reviews")
-            page_newest = _newest_review_time(items)
-            if page_newest is not None and (newest is None or page_newest > newest):
-                newest = page_newest
+        complete = False
+        try:
+            while True:
+                payload = self._fetch_page(product_id, page_start)
+                items = [
+                    item
+                    for item in _as_list(payload.get("product_reviews"))
+                    if isinstance(item, dict)
+                ]
+                _absorb_items(items, seen, collected, previous_complete, watermark)
+                if payload.get("total_reviews") is not None:
+                    total_reviews = payload.get("total_reviews")
+                page_newest = _newest_review_time(items)
+                if page_newest is not None and (newest is None or page_newest > newest):
+                    newest = page_newest
 
-            if _page_older_than(items, watermark):
-                logger.debug(
-                    f"[reviews] {product_id}: watermark reached on page {page_start}"
+                complete = not payload.get("has_more")
+                if previous_complete and _page_older_than(items, watermark):
+                    logger.debug(
+                        f"[reviews] {product_id}: watermark reached on page {page_start}"
+                    )
+                    complete = True
+                    break
+                if complete:
+                    break
+                if self.max_pages > 0 and page_start >= self.max_pages:
+                    complete = False
+                    break
+                page_start += 1
+                self._save_bundle(
+                    product_id,
+                    previous_reviews,
+                    collected,
+                    total_reviews,
+                    newest,
+                    next_page=page_start,
+                    complete=False,
                 )
-                break
-            if not payload.get("has_more"):
-                break
-            if self.max_pages > 0 and page_start >= self.max_pages:
-                break
-            page_start += 1
-            time.sleep(random.uniform(PAGE_DELAY_MIN_SECONDS, PAGE_DELAY_MAX_SECONDS))  # noqa: S311
+                _page_pause()
+        except Exception:
+            self._save_bundle(
+                product_id,
+                previous_reviews,
+                collected,
+                total_reviews,
+                newest,
+                next_page=page_start,
+                complete=False,
+            )
+            raise
 
-        reviews = _merge_reviews(previous_reviews, collected)
+        bundle = self._save_bundle(
+            product_id,
+            previous_reviews,
+            collected,
+            total_reviews,
+            newest,
+            next_page=page_start + 1,
+            complete=complete,
+        )
+        logger.info(
+            f"[reviews] {product_id}: {len(collected)} new, "
+            f"{len(bundle['reviews'])} stored (complete={complete})"
+        )
+        return bundle
+
+    def _resume_page(
+        self, product_id: str, previous: dict[str, Any], previous_complete: bool
+    ) -> int:
+        """Page to start at: 1 for a refresh, the saved cursor for a resume."""
+        resume_page = _to_int(previous.get("next_page"))
+        if previous_complete or resume_page is None or resume_page <= FIRST_PAGE:
+            return FIRST_PAGE
+        logger.info(f"[reviews] {product_id}: resuming at page {resume_page}")
+        return resume_page
+
+    def _save_bundle(
+        self,
+        product_id: str,
+        previous_reviews: list[Any],
+        collected: list[dict[str, Any]],
+        total_reviews: Any,
+        newest: int | None,
+        *,
+        next_page: int,
+        complete: bool,
+    ) -> dict[str, Any]:
+        """Write the review bundle; partial writes keep the resume cursor."""
         bundle = {
             "product_id": product_id,
             "scraped_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "complete": complete,
+            "next_page": next_page,
             "total_reviews": total_reviews,
             "fetched_reviews": len(collected),
             "newest_review_time": newest,
-            "reviews": reviews,
+            "reviews": _merge_reviews(previous_reviews, collected),
         }
         path = reviews_path(
             self.data_dir, product_id, self.partition or week_partition()
         )
         save_json_atomic(path, bundle)
-        logger.info(
-            f"[reviews] {product_id}: {len(collected)} new, {len(reviews)} stored -> {path}"
-        )
         return bundle
 
     # ------------------------------------------------------------------
@@ -531,6 +584,36 @@ class ReviewScraper:
             return str(value or "")
         except ChromeError:
             return ""
+
+
+def _absorb_items(
+    items: list[dict[str, Any]],
+    seen: set[str],
+    collected: list[dict[str, Any]],
+    previous_complete: bool,
+    watermark: int | None,
+) -> None:
+    """Dedupe one page; a refresh run drops items older than the watermark."""
+    for item in items:
+        review_id = str(item.get("review_id") or "")
+        if review_id and review_id in seen:
+            continue
+        # A resume run walks older pages on purpose, so no watermark filter.
+        item_time = _review_time(item)
+        if (
+            previous_complete
+            and watermark is not None
+            and item_time is not None
+            and item_time < watermark
+        ):
+            continue
+        if review_id:
+            seen.add(review_id)
+        collected.append(item)
+
+
+def _page_pause() -> None:
+    time.sleep(random.uniform(PAGE_DELAY_MIN_SECONDS, PAGE_DELAY_MAX_SECONDS))  # noqa: S311
 
 
 def _page_older_than(items: list[dict[str, Any]], watermark: int | None) -> bool:

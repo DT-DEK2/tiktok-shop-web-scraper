@@ -13,8 +13,9 @@ Accepted
 The web review API (`pdp_h5/get_product_reviews`) is gated far harder than the
 product API. Live measurements on 2026-10-04:
 
-- a solved captcha opens a window of about **five requests** (page_size 100 ->
-  500 reviews); the next answer is `code 10000` (verification required);
+- a solved captcha opens a window of a few requests (page_size 500 -> up to
+  ~1500 reviews per window; 1000 is accepted, 2000 answers empty); the next
+  answer is `code 10000` (verification required);
 - reopening the PDP in the same browser session does **not** produce a second
   challenge, so the window cannot be renewed by navigation alone;
 - **restarting the browser** (same profile, same exit IP) also produces a

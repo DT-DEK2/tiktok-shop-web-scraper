@@ -124,14 +124,15 @@ uv run pre-commit run --all-files
   `POST /api/shop/pdp_h5/get_product_reviews` via XHR (the page patches
   `window.fetch`) with `{product_id, page_start, page_size, sort_rule,
   review_filter{filter_type, filter_value}}`; `sort_rule=2` is newest first,
-  `page_size=100` works, the response carries `product_reviews`/`has_more`/
+  `page_size=500` works, the response carries `product_reviews`/`has_more`/
   `total_reviews`; a throttle surfaces as HTTP 200 `code: 100000`. The
   implementation plan, flows and risk handling live in `docs/review-scraping.md`.
   Do not guess endpoints. The Android sibling `DT-DEK2/tiktok_shop_app`
   (`docs/pdp_poc_report.md`, `core/capture/scope.py`) lists review/comment
   fragments, but they are app traffic: leads only.
-- Review verification gate (ADR-018): a solved captcha opens a window of about
-  five requests (500 reviews at `page_size=100`), then the API answers
+- Review verification gate (ADR-018): a solved captcha opens a window of a few
+  requests (`page_size=500` -> up to ~1500 reviews per window; 1000 is
+  accepted, 2000 answers empty), then the API answers
   `code 10000`; reopening the PDP does not re-challenge, but restarting the
   browser does. The logged-in profile is hard-gated while anonymous profiles
   get the puzzle, so the review job owns a dedicated profile

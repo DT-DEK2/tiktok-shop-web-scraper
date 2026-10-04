@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Job review: collect the comments of the shared source, chunked so a throttle
-# only costs one chunk. A chunk whose review files all exist is skipped.
+# only costs one chunk. A chunk whose bundles are all complete is skipped
+# (a partial bundle with complete=false counts as missing).
 #
 #   SRC=configs/product/ids_500.yaml bash scripts/ops/job_review.sh
 #
@@ -49,7 +50,8 @@ for round in $(seq 1 "$MAX_ROUNDS"); do
   left=0
   for chunk_file in "$CHUNK_DIR"/chunk_*.yaml; do
     missing="$(uv run python - "$chunk_file" "$WEEK" <<'PY'
-"""Count the ids of one chunk whose review file is missing for the week."""
+"""Count the ids of one chunk whose review bundle is missing or incomplete."""
+import json
 import pathlib
 import sys
 
@@ -57,7 +59,20 @@ import yaml
 
 ids = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))["product_ids"]
 week = sys.argv[2]
-print(sum(1 for pid in ids if not pathlib.Path(f"data/raw/review/{week}/{pid}.json").exists()))
+missing = 0
+for pid in ids:
+    path = pathlib.Path(f"data/raw/review/{week}/{pid}.json")
+    if not path.exists():
+        missing += 1
+        continue
+    try:
+        bundle = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        missing += 1
+        continue
+    if bundle.get("complete", True) is False:
+        missing += 1
+print(missing)
 PY
 )"
     if [ "${missing:-0}" -eq 0 ]; then

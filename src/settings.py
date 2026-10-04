@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     # verification gate (code 10000/100000) renews the session (captcha or IP
     # rotation) up to REVIEW_GATE_CYCLES per page, then stops the batch. Page
     # pacing and non-gate retries are module constants in reviews.py.
-    review_page_size: int = 100
+    review_page_size: int = 500
     review_gate_cycles: int = 30
     # Dedicated Chrome profile for the review job: reviews need no login and a
     # logged-in profile is hard-gated by TikTok (ADR-018).
