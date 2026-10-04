@@ -79,7 +79,7 @@ class FakeBrowser:
         self,
         *,
         current_url: str = HOME,
-        fetch_result: Any = None,
+        fetch_result: Any | None = None,
         router_payload: dict[str, Any] | None = None,
         captcha: bool = False,
         post_fetch_url: str | None = None,

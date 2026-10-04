@@ -1,5 +1,5 @@
+---
 name: ci
-
 # The gate is ruff + pyright + the env layout check + pytest (AGENTS.md,
 # "CI and review contract"). The quality gate runs on PRs and fails only on
 # findings the change introduces, so legacy debt does not block a PR while new
@@ -8,36 +8,28 @@ on:
   push:
     branches: [main]
   pull_request:
-
 jobs:
   static-checks:
     name: ruff + pyright + env
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Install uv (pinned to the version that generated uv.lock)
         uses: astral-sh/setup-uv@v10.2.0
         with:
-          version: "0.12.17"
-          python-version: "3.12"
+          version: 0.12.17
+          python-version: '3.12'
           enable-cache: true
-
       - name: Sync the locked environment
         run: uv sync --locked
-
       - name: Ruff lint
         run: uv run ruff check .
-
       - name: Ruff format
         run: uv run ruff format --check .
-
       - name: Pyright
         run: uv run pyright
-
       - name: Env layout
         run: uv run python scripts/dev/env_check.py
-
   quality-gate:
     name: quality gate (new findings only)
     if: github.event_name == 'pull_request'
@@ -47,42 +39,34 @@ jobs:
         with:
           # The gate diffs the working tree against the base ref.
           fetch-depth: 0
-
       - name: Install uv (pinned to the version that generated uv.lock)
         uses: astral-sh/setup-uv@v10.2.0
         with:
-          version: "0.12.17"
-          python-version: "3.12"
+          version: 0.12.17
+          python-version: '3.12'
           enable-cache: true
-
       - name: Sync the locked environment
         run: uv sync --locked
-
       - name: New ruff findings vs base
         run: >-
           uv run python scripts/dev/ci_quality_gate.py
           --base "origin/${{ github.base_ref }}" --check ruff
-
       - name: New pyright findings vs base
         run: >-
           uv run python scripts/dev/ci_quality_gate.py
           --base "origin/${{ github.base_ref }}" --check pyright
-
   tests:
     name: tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Install uv (pinned to the version that generated uv.lock)
         uses: astral-sh/setup-uv@v10.2.0
         with:
-          version: "0.12.17"
-          python-version: "3.12"
+          version: 0.12.17
+          python-version: '3.12'
           enable-cache: true
-
       - name: Sync the locked environment
         run: uv sync --locked
-
       - name: Pytest
         run: uv run pytest tests/

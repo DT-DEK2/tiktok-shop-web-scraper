@@ -88,7 +88,7 @@ def fetch_product_config(
     *,
     dest_dir: Path = CONFIG_DIR,
     bucket: str = "",
-    client: Any = None,
+    client: Any | None = None,
 ) -> Path:
     """Download ``configs/product/<name>.yaml`` from R2 into ``dest_dir``.
 
