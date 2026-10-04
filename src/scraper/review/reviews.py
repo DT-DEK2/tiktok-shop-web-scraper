@@ -357,33 +357,46 @@ class ReviewScraper:
             )
             payload = self._payload_or_raise(product_id, result)
             code = payload.get("code")
+            # A successful envelope carries no ``code`` field; only refusals do.
+            if code not in (None, 0):
+                if code in VERIFICATION_CODES:
+                    renewals += 1
+                    reason = f"code {code}"
+                    logger.warning(
+                        f"[reviews] {product_id} page {page_start}: {reason}; "
+                        f"renewing verification ({renewals}/{self.gate_cycles})"
+                    )
+                    if renewals <= self.gate_cycles and self._renew_gate(product_id):
+                        continue
+                    raise ReviewsBlockedError(
+                        f"reviews for {product_id} page {page_start}: {reason} "
+                        f"after {renewals} renewal(s)"
+                    )
+                attempt += 1
+                reason = f"code {code}"
+                logger.warning(
+                    f"[reviews] {product_id} page {page_start} "
+                    f"attempt {attempt}/{self.max_retries}: {reason}"
+                )
+                if attempt >= self.max_retries:
+                    raise ReviewsBlockedError(
+                        f"reviews for {product_id} page {page_start}: {reason} "
+                        f"after {attempt} attempt(s)"
+                    )
+                time.sleep(
+                    self.backoff_seconds * (RETRY_BACKOFF_FACTOR ** (attempt - 1))
+                )
+                continue
             items = _as_list(payload.get("product_reviews"))
             throttled = (
                 page_start == 1
                 and not items
                 and (_to_int(payload.get("total_reviews")) or 0) > 0
             )
-            if code == 0 and not throttled:
+            if not throttled:
                 return payload
-            if code in VERIFICATION_CODES:
-                renewals += 1
-                reason = f"code {code}"
-                logger.warning(
-                    f"[reviews] {product_id} page {page_start}: {reason}; "
-                    f"renewing verification ({renewals}/{self.gate_cycles})"
-                )
-                if renewals <= self.gate_cycles and self._renew_gate(product_id):
-                    continue
-                raise ReviewsBlockedError(
-                    f"reviews for {product_id} page {page_start}: {reason} "
-                    f"after {renewals} renewal(s)"
-                )
             attempt += 1
-            reason = (
-                f"code {code}"
-                if code != 0
-                else "empty first page with a non-zero total_reviews"
-            )
+            reason = "empty first page with a non-zero total_reviews"
             logger.warning(
                 f"[reviews] {product_id} page {page_start} "
                 f"attempt {attempt}/{self.max_retries}: {reason}"

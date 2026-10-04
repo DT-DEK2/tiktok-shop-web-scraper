@@ -334,3 +334,20 @@ def test_renew_gate_gives_up_without_a_change_url(
     scraper = _scraper(browser, tmp_path)
 
     assert scraper._renew_gate("111") is False  # noqa: SLF001
+
+
+def test_success_payload_without_a_code_field(tmp_path: Path) -> None:
+    page = {
+        "status": 200,
+        "payload": {
+            "product_reviews": [review("a", 1)],
+            "has_more": False,
+            "total_reviews": "1",
+        },
+    }
+    browser = FakeBrowser(current_url=build_product_url("111"), pages=[page])
+    scraper = _scraper(browser, tmp_path)
+
+    bundle = scraper.scrape_all("111")
+
+    assert bundle["fetched_reviews"] == 1
