@@ -141,7 +141,13 @@ uv run pre-commit run --all-files
   cookies/cache/storage and solves the fresh challenge (no logout wall, no
   profile churn), else restarts the owned browser, else rotates the exit IP
   through `PROXY_CHANGE_IP_URL` (reserved for a real ban/exception);
-  `REVIEW_GATE_CYCLES` caps renewals per page.
+  `REVIEW_GATE_CYCLES` caps renewals per page. Run **one review crawl at a
+  time**: two processes over overlapping ids race on the same review file
+  (seen 2026-10-04), so stop the job before a manual test run.
+- Review completion (ADR-020): `has_more=false` is trusted only when the stored
+  count is close to `total_reviews`; a premature false (seen after a gate
+  renewal) keeps walking pages and two consecutive empty pages end the crawl.
+  A bundle with `complete=false` resumes from `next_page` (ADR-019).
 - Captcha: `#captcha-verify-image`. `src/scraper/common/captcha.py` (ADR-010) solves the
   puzzle/rotate once per page over CDP (`CAPTCHA_MAX_ATTEMPTS`, 0 disables); if the
   solve fails, `CaptchaDetectedError` stops the batch on purpose - a burst deepens
