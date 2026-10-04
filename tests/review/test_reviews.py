@@ -15,6 +15,7 @@ from src.scraper.review.reviews import (
     ReviewScraper,
     ReviewsBlockedError,
 )
+from src.utils.browser.errors import ChromeError
 
 
 if TYPE_CHECKING:
@@ -52,12 +53,14 @@ class FakeBrowser:
         captcha: bool = False,
         challenge_on_restart: bool = False,
         challenge_on_clear: bool = False,
+        js_errors: int = 0,
     ) -> None:
         self.current_url = current_url
         self.pages = list(pages or [])
         self.captcha = captcha
         self.challenge_on_restart = challenge_on_restart
         self.challenge_on_clear = challenge_on_clear
+        self.js_errors = js_errors
         self.restarts = 0
         self.cdp_calls: list[tuple[str, Any]] = []
         self.navigations: list[str] = []
@@ -72,7 +75,7 @@ class FakeBrowser:
             self.captcha = True
 
     def send_cdp(
-        self, method: str, params: Any = None, *, timeout: float = 30.0
+        self, method: str, params: Any | None = None, *, timeout: float = 30.0
     ) -> dict[str, Any]:
         self.cdp_calls.append((method, params))
         if method == "Network.clearBrowserCookies" and self.challenge_on_clear:
@@ -84,8 +87,13 @@ class FakeBrowser:
 
     def run_js(self, expression: str, *args: Any, timeout: float = 30.0) -> Any:
         self.js_calls.append((expression, args))
+        if self.js_errors > 0:
+            self.js_errors -= 1
+            raise ChromeError("Inspected target navigated or closed")
         if expression == "location.href":
             return self.current_url
+        if expression == "document.readyState":
+            return "complete"
         if self.pages:
             return self.pages.pop(0)
         raise AssertionError("no queued review page")
@@ -437,6 +445,19 @@ def test_success_payload_without_a_code_field(tmp_path: Path) -> None:
         },
     }
     browser = FakeBrowser(current_url=build_product_url("111"), pages=[page])
+    scraper = _scraper(browser, tmp_path)
+
+    bundle = scraper.scrape_all("111")
+
+    assert bundle["fetched_reviews"] == 1
+
+
+def test_transient_navigation_error_is_retried(tmp_path: Path) -> None:
+    browser = FakeBrowser(
+        current_url=build_product_url("111"),
+        pages=[api_page([review("a", 1)], has_more=False)],
+        js_errors=1,
+    )
     scraper = _scraper(browser, tmp_path)
 
     bundle = scraper.scrape_all("111")

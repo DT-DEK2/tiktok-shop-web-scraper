@@ -312,6 +312,19 @@ class ReviewScraper:
         self._open_pdp(product_id)
         return self._solve_captcha_if_visible(product_id, wait=RENEW_WAIT_SECONDS)
 
+    def _wait_page_ready(self, timeout: float = 10.0) -> None:
+        """Wait out a navigation so ``Runtime.evaluate`` has a live context."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                state = self.browser.run_js("document.readyState", timeout=5.0)
+            except ChromeError:
+                time.sleep(0.5)
+                continue
+            if state in ("interactive", "complete"):
+                return
+            time.sleep(0.3)
+
     def _clear_site_storage(self, product_id: str) -> bool:
         """Clear the shop cookies/cache/storage so TikTok issues a new captcha.
 
@@ -402,12 +415,32 @@ class ReviewScraper:
         renewals = 0
         while True:
             self._guard_captcha(product_id)
-            result = self.browser.run_js(
-                _FETCH_REVIEWS_JS,
-                REVIEWS_API_PATH,
-                body,
-                timeout=float(self.page_timeout),
-            )
+            self._wait_page_ready()
+            try:
+                result = self.browser.run_js(
+                    _FETCH_REVIEWS_JS,
+                    REVIEWS_API_PATH,
+                    body,
+                    timeout=float(self.page_timeout),
+                )
+            except ChromeError as exc:
+                # A captcha solve or storage clear can leave the page navigating;
+                # the evaluate then loses its context. Treat it as retryable.
+                attempt += 1
+                reason = f"page context reset: {exc}"
+                logger.warning(
+                    f"[reviews] {product_id} page {page_start} "
+                    f"attempt {attempt}/{RETRY_MAX_ATTEMPTS}: {reason}"
+                )
+                if attempt >= RETRY_MAX_ATTEMPTS:
+                    raise ReviewsBlockedError(
+                        f"reviews for {product_id} page {page_start}: {reason} "
+                        f"after {attempt} attempt(s)"
+                    ) from exc
+                time.sleep(
+                    RETRY_BACKOFF_SECONDS * (RETRY_BACKOFF_FACTOR ** (attempt - 1))
+                )
+                continue
             payload = self._payload_or_raise(product_id, result)
             code = payload.get("code")
             # A successful envelope carries no ``code`` field; only refusals do.
