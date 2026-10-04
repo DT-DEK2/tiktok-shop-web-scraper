@@ -1,0 +1,267 @@
+# Review and comment scraping
+
+Status: **implemented** (2026-10-04; endpoint verified live the same day).
+This is the living plan for the review feature: keep the flows below updated in the
+same commit whenever the behavior, layout or commands change.
+
+Goal: scrape **all** product reviews/comments for every product in a batch,
+newest first, through background XHR from the product PDP tab (no page reload
+per review page).
+
+## Verified endpoint (live recon 2026-10-04)
+
+```
+POST /api/shop/pdp_h5/get_product_reviews
+```
+
+- Same-origin call from a `shop.tiktok.com` tab. No msToken/X-Bogus/X-Tts-Oec-Bsid.
+- The app patches `window.fetch` (it hides the `Response`), so use **XMLHttpRequest**
+  (same pattern as `_FETCH_PDP_JS` in `src/scraper/product.py`).
+- Request body:
+
+```json
+{
+  "product_id": "1730792491025599396",
+  "page_start": 1,
+  "page_size": 100,
+  "sort_rule": 2,
+  "review_filter": {"filter_type": 1, "filter_value": 6}
+}
+```
+
+| Field | Value | Meaning |
+|---|---|---|
+| `sort_rule` | 1 | RECOMMENDED |
+| `sort_rule` | 2 | MOST_RECENT (newest first) |
+| `filter_type` | 1 | filter by star (`filter_value` 1-5, 6 = all) |
+| `filter_type` | 2 | reviews with images/videos (`filter_value` = 1) |
+| `filter_type` | 3 | verified purchase (`filter_value` = 1) |
+| `filter_value` | 6 | all stars |
+
+- Response:
+
+```json
+{
+  "product_reviews": [],
+  "has_more": true,
+  "total_reviews": "8649",
+  "review_ratings": {},
+  "base_resp": {}
+}
+```
+
+- Review item fields: `review_id`, `product_id`, `sku_id`, `sku_specification`,
+  `reviewer_id`, `reviewer_name` (masked), `reviewer_avatar_url`, `review_rating`,
+  `review_time` (unix ms, string), `review_text`, `review_images[]`,
+  `display_image_url`, `is_verified_purchase`, `is_incentivized_review`,
+  `review_country`, `product_name`.
+
+Verified live:
+
+- `page_start` is 1-based; page 1 and page 2 do not overlap; `sort_rule=2`
+  returns `review_time` in descending order.
+- `page_size=100` works (`>100` not tested, 100 is enough).
+- Test products: `1730792491025599396` = 8,649 reviews (87 pages at size 100);
+  `1729635493099702830` = 5 reviews.
+- Current config: 110 products, about 33,091 reviews -> about 331 requests,
+  roughly 11 minutes of pure fetch time at 2s per page.
+
+Risk-control behavior already observed:
+
+- Captcha `#captcha-verify-image`: the existing solver
+  (`src/scraper/captcha.py`, `ensure_no_captcha`) solves it over CDP.
+- `code:100000` (HTTP 200) appeared after about 4-5 consecutive review requests
+  and persisted (throttle/soft-block). An invalid product id returns the same code.
+- A fresh profile hits `waf_force_login`; a profile with a live session
+  (`browser_data/browser_0`) or the ADR-011 login notebook is required.
+
+## Decisions
+
+- **Storage: merge and upload to R2** under `product-review/`
+  (`s3://<R2_BUCKET_RAW>/product-review/week=<week>/part-NNNNN.json`), reusing the
+  size-bounded merge machinery (`merge.py`, `MERGE_MAX_SIZE_MB`/`MERGE_MAX_FILES`).
+- **Incremental by time watermark**: each review file stores the newest
+  `review_time` seen so far; a rerun crawls newest-first and stops once a page is
+  entirely older than the watermark. No page-by-page resume needed.
+- **Reviews are always fetched from the product PDP tab**: the tab is navigated
+  to the product PDP once per product, captcha solved if visible, then all review
+  pages are fetched in the background.
+- **Stored payload**: review records + metadata only; raw per-page responses are
+  not kept (a `--reviews-raw` flag can be added later if debugging needs it).
+
+## Flows
+
+### Flow 1 - batch scrape (main.py -> pipeline)
+
+```
+main.py scrape [--no-reviews] [--reviews-only] [--reviews-max-pages N]
+   |
+   +- 1. Collect product ids : --product-id / --ids-file / --config-file / --config-r2
+   +- 2. Open browser       : attach live notebook (ADR-011) or launch Chrome + proxy
+   |
+   +- 3. run_scrape(ids)  -- for each product (0.5-2s delay between products):
+        |
+        +- [a] ProductScraper.scrape(pid)                (unchanged)
+        |      +- tab not on shop.tiktok.com? -> open shop home once per session
+        |      +- captcha? -> solver once
+        |      +- XHR POST /api/shop/pdp_h5/page_data    (1 request per product)
+        |      +- save data/raw/product/<week>/<pid>.json
+        |
+        +- [b] ReviewScraper.scrape_all(pid)             (new, background)
+        |      +- navigate tab to the product PDP (once per product)
+        |      +- XHR POST /api/shop/pdp_h5/get_product_reviews (loop pages)
+        |      +- save data/raw/review/<week>/<pid>.json
+        |
+        +- [c] blocked? (unsolved captcha / login wall / code 100000 after retries)
+        |      -> stop the batch, rerun later (AGENTS.md convention)
+        |
+        +- [d] batch end:
+               merge product -> data/merge/product/<week>/part-NNNNN.json
+                             -> R2 product-detail/week=<week>/...
+               merge review  -> data/merge/review/<week>/part-NNNNN.json
+                             -> R2 product-review/week=<week>/...
+```
+
+When `skip_existing` skips an already-scraped product, the review step still
+runs (the watermark makes it cheap), so new comments are picked up.
+
+### Flow 2 - review loop (reviews.py)
+
+```
+scrape_all(product_id)
+   |
+   +- read previous review file, if any -> watermark = newest review_time
+   |
+   +- ensure the tab is on the product PDP; captcha? -> solve once
+   |
+   +- page_start = 1, seen_ids = {}, collected = []
+   |
+   +- LOOP: XHR POST /api/shop/pdp_h5/get_product_reviews
+     |    body = {product_id, page_start, page_size: 100,
+     |            sort_rule: 2,                          (newest first)
+     |            review_filter: {filter_type: 1, filter_value: 6}}
+     |
+     |   +- captcha visible on the tab?
+     |   |     -> ensure_no_captcha once per page
+     |   |     -> solve failed or captcha returned -> CaptchaDetectedError (stop batch)
+     |   |
+     |   +- code != 0 (usually 100000 = throttle/soft-block)?
+     |   |     -> backoff 5s -> 15s -> 45s, retry the same page
+     |   |     -> retries exhausted -> ReviewsBlockedError (stop batch, rerun later)
+     |   |
+     |   +- append product_reviews[] to collected, dedupe by review_id
+     |   |
+     |   +- page entirely older than the watermark -> break (nothing new)
+     |   +- has_more == false -> break
+     |   +- page_start += 1; sleep(review_delay 1-3s)
+     |
+     +- save data/raw/review/<week>/<pid>.json
+          {scraped_at, total_reviews, fetched_reviews,
+           reviews: [ newest first, deduped ]}
+```
+
+### Flow 3 - storage and merge
+
+```
+data/
+ |- raw/product/<week>/<pid>.json      (page_data payload)
+ |     -> merge.py -> data/merge/product/<week>/part-NNNNN.json
+ |                  -> R2 product-detail/week=<week>/...
+ |
+ |- raw/review/<week>/<pid>.json       (new: reviews + metadata, newest first)
+ |     -> merge.py -> data/merge/review/<week>/part-NNNNN.json
+ |                  -> R2 product-review/week=<week>/...
+ |
+ |- html/product/<week>/<pid>.html     (only with --navigate)
+ +- capture/<stamp>/capture.json       (endpoint discovery, unchanged)
+```
+
+### Flow 4 - before and after
+
+```
+BEFORE: 1 product = 1 page_data request            -> only review_count / rating
+AFTER:  1 product = 1 page_data request
+                  + N review page requests
+         N = ceil(total_reviews / 100), 1-3s apart
+         no page reload per review page: all through XHR in the open tab
+
+Example: 110 products / about 33,091 reviews -> about 331 review requests,
+about 11 minutes of pure fetch. One 8,649-review product -> 87 pages,
+about 3 minutes at 2s per page (plus backoff when 100000 appears).
+```
+
+## Design
+
+### `src/scraper/reviews.py` (new)
+
+- `REVIEWS_API_PATH = "/api/shop/pdp_h5/get_product_reviews"`.
+- `REVIEWS_XHR_JS`: XHR helper following `_FETCH_PDP_JS` (arguments =
+  `[apiPath, body]`).
+- `ReviewScraper(browser, *, page_size=100, sort_rule=2, filter_type=1,
+  filter_value=6, delay_min, delay_max, captcha_attempts, max_pages=0)`:
+  - `scrape_all(product_id) -> dict`.
+  - `ReviewsBlockedError` for exhausted `code != 0` retries; reuse
+    `CaptchaDetectedError` and `LoginRequiredError` from `product.py`.
+  - PDP tab management and captcha guard, same conventions as `ProductScraper`.
+
+### `pipeline.py` and `storage.py`
+
+- `reviews_path(data_dir, product_id, partition)` ->
+  `data/raw/review/<week>/<pid>.json`, written with `save_json_atomic` by the
+  scraper (it owns the watermark read/merge).
+- The `data/{file_type}/{task}/{date}/...` layout lives in `storage.py`
+  (`raw_dir`/`raw_path`/`reviews_path`/`merge_dir`/`merge_part_path`/
+  `merge_manifest_path`).
+- `run_scrape`: after the raw file is saved (or skipped), run the review step
+  when reviews are enabled; a review failure never discards the raw payload.
+  Captcha/login blocks stop the batch (`blocked=True`).
+- `ScrapeResult` gains `reviews_path`, `reviews_count`, `review_error`.
+- `merge.py` is generalized to run twice (product and review) through a
+  `MergeDataset(task, r2_prefix)`; the R2 prefixes stay `product-detail` and
+  `product-review`.
+
+### CLI and settings
+
+- `scrape --no-reviews` (reviews on by default).
+- `scrape --reviews-only` (backfill reviews for products that already have raw).
+- `scrape --reviews-max-pages N` (0 = all; useful for testing).
+- New settings: `reviews_enabled=True`, `review_page_size=100`,
+  `review_delay_min=1.0`, `review_delay_max=3.0`, `review_max_retries=3`.
+
+### Tests (offline, `tmp_path`, never `data/`)
+
+- `tests/test_reviews.py` with a `FakeBrowser` (like `tests/test_product_fetch.py`):
+  pagination stops on `has_more`; dedupe by `review_id`; watermark stop;
+  `code:100000` backoff/blocked; captcha guard; XHR JS receives `arguments`.
+- `tests/test_storage.py`: task-aware paths (`reviews_path`, `merge_dir`).
+- `tests/test_pipeline_reviews.py`: product + reviews flow, `--no-reviews`,
+  review block stops the batch.
+- `tests/test_main_reviews.py`: the new CLI flags.
+
+### Docs
+
+- `AGENTS.md` domain notes point here for the verified endpoint.
+- `README.md` documents the new commands and the data layout.
+- ADR: `docs/decisions/ADR-014-review-scraping.md` (background XHR,
+  newest-first, watermark, stop-on-block).
+
+## Rollout
+
+1. Small product (`1729635493099702830`, 5 reviews):
+   `uv run python main.py scrape --product-id 1729635493099702830
+   --reviews-max-pages 5 --no-skip`
+   -> inspect `data/raw/review/<week>/1729635493099702830.json`.
+2. Large product (`1730792491025599396`, 8.6k reviews): run a limited number of
+   pages and measure when `code:100000` appears; tune `review_delay_*`.
+3. Batches of 5, then 20, then the full config. If blocks persist, run through
+   the ADR-011 login notebook so the CLI attaches to a fresh session.
+
+## Risks and open items
+
+- `code:100000` may be a temporary throttle or a longer-lived per-session gate;
+  rollout steps 1-2 measure it. The design backs off and stops instead of
+  hammering.
+- `page_size > 100` is untested; 100 is the chosen default.
+- The PDP requirement for reviews is a design choice; if a later recon shows
+  the endpoint also works from the home tab, the extra navigation can be
+  dropped.
