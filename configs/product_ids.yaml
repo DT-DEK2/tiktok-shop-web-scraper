@@ -1,0 +1,4 @@
+# Product ids to scrape, one per line. Replace with real ids.
+# The dataexpress reference job used this id; it may be stale.
+product_ids:
+  - "1732501900036507273"
