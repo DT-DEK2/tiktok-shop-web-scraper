@@ -63,8 +63,10 @@ class Settings(BaseSettings):
     # verification gate (code 10000/100000) renews the session (captcha or IP
     # rotation) up to REVIEW_GATE_CYCLES per page, then stops the batch.
     review_page_size: int = 100
-    review_delay_min: float = 1.0
-    review_delay_max: float = 3.0
+    # Pages are fetched back-to-back inside the ~10s verification window, so the
+    # per-page delay stays tiny; pacing between products is REQUEST_DELAY_*.
+    review_delay_min: float = 0.2
+    review_delay_max: float = 0.5
     review_max_retries: int = 3
     review_backoff_seconds: float = 5.0
     review_gate_cycles: int = 30

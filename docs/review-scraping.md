@@ -158,7 +158,7 @@ scrape_all(product_id)
      |   |
      |   +- page entirely older than the watermark -> break (nothing new)
      |   +- has_more == false -> break
-     |   +- page_start += 1; sleep(review_delay 1-3s)
+     |   +- page_start += 1; sleep(review_delay ~0.2-0.5s)
      |
      +- save data/raw/review/<week>/<pid>.json
           {scraped_at, total_reviews, fetched_reviews,
@@ -185,6 +185,8 @@ Measured live 2026-10-04:
 browser and solves the new challenge, else rotates the exit IP through
 `PROXY_CHANGE_IP_URL` (borrowing the browser's CDP port for the Cloudflare
 clearance) and solves again; `REVIEW_GATE_CYCLES` caps the renewals per page.
+Pages are fetched back-to-back inside the window (`REVIEW_DELAY_*` is kept at
+0.2-0.5s; pacing between products uses `REQUEST_DELAY_*`).
 
 ### Flow 3 - storage and merge
 
@@ -255,8 +257,8 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - `scrape` (product job): never calls the review API.
 - `scrape --reviews-only` (review job): skips the product step for every id.
 - `scrape --reviews-max-pages N` (0 = all; useful for testing).
-- Settings: `review_page_size=100`, `review_delay_min=1.0`,
-  `review_delay_max=3.0`, `review_max_retries=3`, `review_gate_cycles=30`,
+- Settings: `review_page_size=100`, `review_delay_min=0.2`,
+  `review_delay_max=0.5`, `review_max_retries=3`, `review_gate_cycles=30`,
   `review_browser_id=8` (dedicated profile) and `proxy_change_ip_url` (empty
   disables rotation; `REVIEWS_ENABLED` was removed with ADR-017).
 
