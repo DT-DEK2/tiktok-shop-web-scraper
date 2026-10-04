@@ -270,7 +270,9 @@ def cmd_scrape(args: argparse.Namespace) -> int:
             max_retries=settings.max_retries,
             delay_min=settings.request_delay_min,
             delay_max=settings.request_delay_max,
-            rotate_every=settings.proxy_rotate_every,
+            # The review job renews through storage clears; periodic Chrome
+            # restarts only add profile churn there.
+            rotate_every=0 if args.reviews_only else settings.proxy_rotate_every,
             skip_existing=not args.no_skip,
         )
 

@@ -7,8 +7,8 @@
 # Run it after the product job. The review job owns a dedicated Chrome profile
 # (REVIEW_BROWSER_ID, default 8) behind PROXY_URL and never attaches to the
 # login browser; the scraper renews the verification gate itself (ADR-018:
-# captcha -> browser restart -> IP rotation). A chunk that still blocks is
-# retried after the cooldown.
+# captcha -> clear storage -> browser restart -> IP rotation). A chunk that
+# still blocks is retried after the cooldown.
 set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

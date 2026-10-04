@@ -51,12 +51,15 @@ class FakeBrowser:
         pages: list[dict[str, Any]] | None = None,
         captcha: bool = False,
         challenge_on_restart: bool = False,
+        challenge_on_clear: bool = False,
     ) -> None:
         self.current_url = current_url
         self.pages = list(pages or [])
         self.captcha = captcha
         self.challenge_on_restart = challenge_on_restart
+        self.challenge_on_clear = challenge_on_clear
         self.restarts = 0
+        self.cdp_calls: list[tuple[str, Any]] = []
         self.navigations: list[str] = []
         self.js_calls: list[tuple[str, tuple[Any, ...]]] = []
 
@@ -67,6 +70,17 @@ class FakeBrowser:
         self.restarts += 1
         if self.challenge_on_restart:
             self.captcha = True
+
+    def send_cdp(
+        self, method: str, params: Any = None, *, timeout: float = 30.0
+    ) -> dict[str, Any]:
+        self.cdp_calls.append((method, params))
+        if method == "Network.clearBrowserCookies" and self.challenge_on_clear:
+            self.captcha = True
+        return {}
+
+    def enable_network(self) -> None:
+        pass
 
     def run_js(self, expression: str, *args: Any, timeout: float = 30.0) -> Any:
         self.js_calls.append((expression, args))
@@ -312,6 +326,28 @@ def test_renew_gate_solves_a_visible_captcha(
     assert browser.navigations == []  # the cheap path does not rotate
 
 
+def test_renew_gate_clears_storage_before_restarting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    browser = FakeBrowser(
+        current_url=build_product_url("111"),
+        captcha=False,
+        challenge_on_clear=True,
+    )
+
+    def fake_solve(browser: FakeBrowser, max_attempts: int) -> dict[str, Any]:
+        browser.captcha = False
+        return {"solved": True, "reason": "ok"}
+
+    monkeypatch.setattr("src.scraper.review.reviews.ensure_no_captcha", fake_solve)
+    scraper = _scraper(browser, tmp_path)
+
+    assert scraper._renew_gate("111") is True  # noqa: SLF001
+    assert browser.restarts == 0  # the clear was enough; no profile churn
+    assert ("Network.clearBrowserCookies", None) in browser.cdp_calls
+    assert browser.navigations == [build_product_url("111")]
+
+
 def test_renew_gate_rotates_the_ip_when_no_captcha(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -339,8 +375,12 @@ def test_renew_gate_rotates_the_ip_when_no_captcha(
 
     assert scraper._renew_gate("111") is True  # noqa: SLF001
     assert calls == [("https://api.zingproxy.com/open/change-ip/test", 0)]
-    assert browser.restarts == 1  # restarted first, then rotated
-    assert browser.navigations == [build_product_url("111"), build_product_url("111")]
+    assert browser.restarts == 1  # clear, restart, then rotate
+    assert browser.navigations == [
+        build_product_url("111"),
+        build_product_url("111"),
+        build_product_url("111"),
+    ]
 
 
 def test_renew_gate_restarts_the_browser_for_a_new_challenge(
@@ -374,6 +414,7 @@ def test_renew_gate_restarts_the_browser_for_a_new_challenge(
     assert scraper._renew_gate("111") is True  # noqa: SLF001
     assert browser.restarts == 1
     assert change_calls == []  # a restart was enough; no rotation burned
+    assert browser.navigations == [build_product_url("111"), build_product_url("111")]
 
 
 def test_renew_gate_gives_up_without_a_change_url(
@@ -383,6 +424,7 @@ def test_renew_gate_gives_up_without_a_change_url(
     scraper = _scraper(browser, tmp_path)
 
     assert scraper._renew_gate("111") is False  # noqa: SLF001
+    assert browser.navigations == [build_product_url("111"), build_product_url("111")]
 
 
 def test_success_payload_without_a_code_field(tmp_path: Path) -> None:

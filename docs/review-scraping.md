@@ -144,8 +144,9 @@ scrape_all(product_id)
      |   |     -> solve failed or captcha returned -> CaptchaDetectedError (stop batch)
      |   |
      |   +- code 10000 / 100000 (verification gate)?
-     |   |     -> renew: solve a visible captcha, else restart the owned
-     |   |        browser (new challenge), else rotate the exit IP
+     |   |     -> renew: solve a visible captcha, else clear the shop
+     |   |        cookies/cache/storage and solve the fresh challenge, else
+     |   |        restart the browser, else rotate the exit IP
      |   |        (PROXY_CHANGE_IP_URL); reopen the PDP, solve, retry the page
      |   |     -> renewal failed or REVIEW_GATE_CYCLES reached
      |   |        -> ReviewsBlockedError (stop batch, rerun later)
@@ -181,12 +182,14 @@ Measured live 2026-10-04:
   is reserved for a real ban/exception (owner policy), because it burns the
   provider quota.
 
-`_renew_gate` therefore: solves a visible captcha, else restarts the owned
-browser and solves the new challenge, else rotates the exit IP through
-`PROXY_CHANGE_IP_URL` (borrowing the browser's CDP port for the Cloudflare
-clearance) and solves again; `REVIEW_GATE_CYCLES` caps the renewals per page.
-Pages are fetched back-to-back inside the window (a 0.2-0.5s jitter constant in
-`reviews.py`; pacing between products uses `REQUEST_DELAY_*`).
+`_renew_gate` therefore: solves a visible captcha, else **clears the shop
+cookies/cache/storage** and solves the fresh challenge (measured: no logout
+wall, no profile churn), else restarts the owned browser, else rotates the exit
+IP through `PROXY_CHANGE_IP_URL` (reserved for a real ban/exception);
+`REVIEW_GATE_CYCLES` caps the renewals per page. Pages are fetched back-to-back
+inside the window (a 0.2-0.5s jitter constant in `reviews.py`; pacing between
+products uses `REQUEST_DELAY_*`), and the periodic `PROXY_ROTATE_EVERY` restart
+is disabled for the review job.
 
 ### Flow 3 - storage and merge
 

@@ -142,7 +142,9 @@ gate `ReviewScraper._renew_gate`
 (`docs/decisions/ADR-018-review-gate-rotation.md`):
 
 - solve a visible captcha first (the cheap path);
-- else restart the owned browser (same profile and IP) for a fresh challenge;
+- else clear the shop cookies/cache/storage and reload for a fresh challenge
+  (measured: no logout wall, no profile churn);
+- else restart the owned browser (same profile and IP) as a fallback;
 - else rotate the exit IP through `PROXY_CHANGE_IP_URL` (reserved for a real
   ban/exception);
 - `REVIEW_GATE_CYCLES` renewals per page before the batch stops.

@@ -283,16 +283,20 @@ class ReviewScraper:
     # ------------------------------------------------------------------
 
     def _renew_gate(self, product_id: str) -> bool:
-        """Renew the review verification without burning IP rotations.
+        """Renew the review verification without restarting the browser.
 
-        Measured 2026-10-04: a restart of the review browser (same profile, same
-        exit IP) produces a fresh captcha and a new ~5-request window, while a
-        logged-in profile is hard-gated. So: solve a visible captcha first,
-        restart the owned browser next, and rotate the exit IP only when no
-        challenge is offered (banned/exception).
+        Measured 2026-10-04: clearing the shop cookies/cache/storage and
+        reloading the PDP produces a fresh captcha (no logout wall) and a new
+        window; a browser restart is only needed when the clear yields none.
+        Restarts stay as a fallback so the profile churns as little as
+        possible, and an IP rotation is the last resort (ban/exception).
         """
         if self._solve_captcha_if_visible(product_id, wait=GATE_WAIT_SECONDS):
             return True
+        if self._clear_site_storage(product_id):
+            self._open_pdp(product_id)
+            if self._solve_captcha_if_visible(product_id, wait=RENEW_WAIT_SECONDS):
+                return True
         if self._restart_browser(product_id):
             self._open_pdp(product_id)
             if self._solve_captcha_if_visible(product_id, wait=RENEW_WAIT_SECONDS):
@@ -307,6 +311,27 @@ class ReviewScraper:
             return False
         self._open_pdp(product_id)
         return self._solve_captcha_if_visible(product_id, wait=RENEW_WAIT_SECONDS)
+
+    def _clear_site_storage(self, product_id: str) -> bool:
+        """Clear the shop cookies/cache/storage so TikTok issues a new captcha.
+
+        The review profile carries no login, so dropping its cookies only
+        invalidates the exhausted verification state (no logout wall).
+        """
+        try:
+            self.browser.enable_network()
+            self.browser.send_cdp("Network.clearBrowserCookies")
+            self.browser.send_cdp("Network.clearBrowserCache")
+            self.browser.send_cdp(
+                "Storage.clearDataForOrigin",
+                {"origin": "https://shop.tiktok.com", "storageTypes": "all"},
+            )
+        except ChromeError as exc:
+            logger.warning(f"[reviews] {product_id}: storage clear failed: {exc}")
+            return False
+        self._captcha_solved = False
+        logger.info(f"[reviews] {product_id}: cleared site storage for a new challenge")
+        return True
 
     def _restart_browser(self, product_id: str) -> bool:
         """Restart the owned review browser; attached browsers cannot restart."""

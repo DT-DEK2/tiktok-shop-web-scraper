@@ -17,9 +17,13 @@ product API. Live measurements on 2026-10-04:
   500 reviews); the next answer is `code 10000` (verification required);
 - reopening the PDP in the same browser session does **not** produce a second
   challenge, so the window cannot be renewed by navigation alone;
-- **restarting the browser** (same profile, same exit IP) produces a fresh
-  captcha and a new window - measured over two rounds on an anonymous profile
-  (4 and 5 successful calls per solve);
+- **restarting the browser** (same profile, same exit IP) also produces a
+  fresh captcha and a new window - measured over two rounds on an anonymous
+  profile (4 and 5 successful calls per solve) - and is kept as a fallback;
+- **clearing the shop cookies/cache/storage** (no restart) produces the fresh
+  challenge too: measured 2026-10-04 on a fresh profile, 7 calls OK, then
+  `code 10000`; clear + reload -> new captcha -> solve -> data flows, with no
+  logout wall. This is now the primary renewal because it churns nothing;
 - the **logged-in profile is hard-gated**: on `browser_0` no captcha is offered
   at all (only `code 10000`/`100000`), while anonymous profiles (`browser_9`,
   `browser_7`) get the puzzle; reviews do not need a login;
@@ -39,15 +43,21 @@ IP only when the session is banned or an exception occurs.
 - `ReviewScraper` handles the gate in `_renew_gate`, called on `code 10000` or
   `code 100000`, in this order:
   1. solve a visible captcha (cheap path);
-  2. **restart the owned browser** (close + start, same profile and IP), reopen
-     the PDP and solve the fresh challenge;
-  3. when no challenge is offered (banned/exception), rotate the exit IP
+  2. **clear the shop cookies/cache/storage** (`Network.clearBrowserCookies`,
+     `Network.clearBrowserCache`, `Storage.clearDataForOrigin`), reload the PDP
+     and solve the fresh challenge - measured to work without a logout wall and
+     without touching the profile;
+  3. **restart the owned browser** (same profile and IP) as a fallback when the
+     clear yields no challenge, keeping profile churn minimal;
+  4. when no challenge is offered at all (banned/exception), rotate the exit IP
      through `PROXY_CHANGE_IP_URL` (`src.utils.proxy.zingproxy.change_ip`,
      borrowing the browser's CDP port for the Cloudflare clearance), reopen the
      PDP and solve the new challenge.
   The page is retried after a successful renewal; a failed renewal or
   `REVIEW_GATE_CYCLES` renewals for one page raise `ReviewsBlockedError`, which
-  stops the batch so the job can rerun later.
+  stops the batch so the job can rerun later. The periodic
+  `PROXY_ROTATE_EVERY` restart is disabled for the review job (it would only
+  add profile churn).
 - Refusals that are not the verification gate keep the exponential-backoff
   retry (module constants in `reviews.py`).
 - `PROXY_CHANGE_IP_URL` is a `Settings` field; empty disables rotation (the
@@ -83,8 +93,9 @@ IP only when the session is banned or an exception occurs.
 
 ## Consequences
 
-- Renewal costs about ten seconds (restart + PDP load + captcha) per ~500
-  reviews; IP rotations are reserved for a real ban and stay within the
+- Renewal costs about five to ten seconds (storage clear + PDP load + captcha)
+  per ~500 reviews; browser restarts happen only when the clear yields no
+  challenge, and IP rotations are reserved for a real ban and stay within the
   provider quota.
 - The review job owns its profile, so it can restart freely without touching
   the login session; the product job and the notebook keep working as before.

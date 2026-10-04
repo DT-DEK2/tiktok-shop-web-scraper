@@ -136,9 +136,11 @@ uv run pre-commit run --all-files
   browser does. The logged-in profile is hard-gated while anonymous profiles
   get the puzzle, so the review job owns a dedicated profile
   (`REVIEW_BROWSER_ID`, default 8) behind the proxy and never attaches.
-  `ReviewScraper._renew_gate` solves a visible captcha, else restarts the owned
-  browser, else rotates the exit IP through `PROXY_CHANGE_IP_URL` (reserved for
-  a real ban/exception); `REVIEW_GATE_CYCLES` caps renewals per page.
+  `ReviewScraper._renew_gate` solves a visible captcha, else clears the shop
+  cookies/cache/storage and solves the fresh challenge (no logout wall, no
+  profile churn), else restarts the owned browser, else rotates the exit IP
+  through `PROXY_CHANGE_IP_URL` (reserved for a real ban/exception);
+  `REVIEW_GATE_CYCLES` caps renewals per page.
 - Captcha: `#captcha-verify-image`. `src/scraper/common/captcha.py` (ADR-010) solves the
   puzzle/rotate once per page over CDP (`CAPTCHA_MAX_ATTEMPTS`, 0 disables); if the
   solve fails, `CaptchaDetectedError` stops the batch on purpose - a burst deepens
