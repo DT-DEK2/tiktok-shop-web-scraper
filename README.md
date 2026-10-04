@@ -131,6 +131,28 @@ A TikTok throttle (`code: 100000`) is retried with exponential backoff and then
 stops the batch instead of burning the session (`REVIEW_*` settings in
 `.env.example`); an unsolved captcha stops the batch too.
 
+### Verification gate and IP rotation
+
+TikTok gates the review API much harder than the product API: a direct exit IP
+gets `code 100000` with no captcha, while a proxy exit gets a captcha whose
+solve opens a window of about five requests (500 reviews at `page_size=100`).
+`ReviewScraper` renews the gate (`docs/decisions/ADR-018-review-gate-rotation.md`):
+
+- solve a visible captcha first (the cheap path);
+- when no challenge is offered (banned), rotate the exit IP through
+  `PROXY_CHANGE_IP_URL`, reopen the PDP and solve the new IP's challenge;
+- `REVIEW_GATE_CYCLES` renewals per page before the batch stops.
+
+The rotation call borrows the live Chrome for the Cloudflare clearance, so the
+review job runs attached to a Chrome started with the proxy
+(`notebooks/login.ipynb`, `USE_PROXY=True`).
+
+```dotenv
+PROXY_URL=103.186.66.193:8070:user:pass
+PROXY_CHANGE_IP_URL=https://api.zingproxy.com/open/change-ip/<key>
+REVIEW_GATE_CYCLES=30
+```
+
 ### Bulk jobs (product + review)
 
 The two jobs share one frozen source but run as separate, resumable commands:

@@ -8,10 +8,14 @@ solved (ADR-010), then pages are requested in the background.
 
 Pagination is newest first (``sort_rule=2``) and the file keeps the newest
 ``review_time`` as a watermark: a rerun stops as soon as a page is entirely
-older than the watermark, so only new comments are fetched. A non-zero ``code``
-(TikTok throttles with ``code: 100000``) is retried with exponential backoff and
-then raises ``ReviewsBlockedError`` to stop the batch instead of burning the
-session.
+older than the watermark, so only new comments are fetched.
+
+TikTok gates the review API with a verification window (ADR-018): a solved
+captcha allows about five requests, then the envelope answers ``code 10000``
+(``100000`` is the hard ban). ``_renew_gate`` first tries to solve a fresh
+captcha and, when none is offered (banned), rotates the proxy exit IP through
+the ZingProxy change-ip URL and solves the challenge of the new IP. Exhausting
+the renewal budget raises ``ReviewsBlockedError`` to stop the batch.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from src.scraper.product.product import (
     is_login_wall,
 )
 from src.utils.browser.errors import ChromeError
+from src.utils.proxy.zingproxy import ZingProxyError, change_ip
 
 
 if TYPE_CHECKING:
@@ -50,6 +55,11 @@ SORT_MOST_RECENT = 2
 FILTER_STAR = 1
 ALL_STARS = 6
 RETRY_BACKOFF_FACTOR = 3.0
+# Envelope codes that ask for a verification: 10000 is the soft gate (a solved
+# captcha opens a ~5-request window), 100000 the hard ban seen on a direct IP.
+VERIFICATION_CODES = frozenset({10000, 100000})
+# Time for the rotated exit IP to take effect before the PDP is reopened.
+ROTATE_WAIT_SECONDS = 5.0
 
 # ``run_js`` exposes positional args as ``arguments``; the page patches
 # ``window.fetch`` (it hides the Response), so the request goes through
@@ -95,6 +105,8 @@ class ReviewScraper:
         max_retries: int = 3,
         backoff_seconds: float = 5.0,
         page_timeout: int = 30,
+        change_ip_url: str = "",
+        gate_cycles: int = 30,
     ) -> None:
         self.browser = browser
         self.region = region
@@ -109,6 +121,8 @@ class ReviewScraper:
         self.max_retries = max(1, max_retries)
         self.backoff_seconds = backoff_seconds
         self.page_timeout = page_timeout
+        self.change_ip_url = change_ip_url
+        self.gate_cycles = max(1, gate_cycles)
         self._captcha_solved = False
 
     # ------------------------------------------------------------------
@@ -199,10 +213,14 @@ class ReviewScraper:
 
     def _ensure_pdp(self, product_id: str) -> None:
         """Keep the tab on the product PDP; reviews only work from that page."""
-        url = build_product_url(product_id, region=self.region, locale=self.locale)
         if f"/view/product/{product_id}" in self._current_url():
             self._guard_captcha(product_id)
             return
+        self._open_pdp(product_id)
+
+    def _open_pdp(self, product_id: str) -> None:
+        """Navigate the tab to the product PDP and wait until it is current."""
+        url = build_product_url(product_id, region=self.region, locale=self.locale)
         logger.info(f"[reviews] {product_id}: opening the product PDP")
         self.browser.navigate(url, wait_load=False)
         self._captcha_solved = False
@@ -215,7 +233,6 @@ class ReviewScraper:
                     f"({current[:120]}); use a proxy or a logged-in profile"
                 )
             if f"/view/product/{product_id}" in current:
-                self._guard_captcha(product_id)
                 return
             time.sleep(0.5)
         raise ProductParseError(
@@ -260,11 +277,61 @@ class ReviewScraper:
         return False
 
     # ------------------------------------------------------------------
+    # Verification gate (ADR-018)
+    # ------------------------------------------------------------------
+
+    def _renew_gate(self, product_id: str) -> bool:
+        """Renew the review verification: solve a captcha, else rotate the IP.
+
+        The same exit IP is not challenged twice in a row, so a visible captcha
+        is the cheap path; when TikTok offers none (banned), the proxy exit IP
+        is rotated through the ZingProxy change-ip URL and the new IP's
+        challenge is solved.
+        """
+        if self._solve_captcha_if_visible(product_id, wait=5.0):
+            return True
+        if not self.change_ip_url:
+            logger.warning(
+                f"[reviews] {product_id}: gate without a captcha and no "
+                f"PROXY_CHANGE_IP_URL; cannot renew"
+            )
+            return False
+        if not self._rotate_ip(product_id):
+            return False
+        self._open_pdp(product_id)
+        return self._solve_captcha_if_visible(product_id, wait=15.0)
+
+    def _solve_captcha_if_visible(self, product_id: str, *, wait: float) -> bool:
+        """Wait for a captcha and solve it once; True when it was solved."""
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if self.browser.query_selector(CAPTCHA_SELECTOR) is not None:
+                if self._captcha_solved:
+                    return False
+                self._solve_captcha(product_id)
+                self._captcha_solved = True
+                return True
+            time.sleep(0.5)
+        return False
+
+    def _rotate_ip(self, product_id: str) -> bool:
+        """Rotate the proxy exit IP through the live Chrome's change-ip URL."""
+        try:
+            result = change_ip(self.change_ip_url, live_port=self.browser.cdp_port)
+        except ZingProxyError as exc:
+            logger.warning(f"[reviews] {product_id}: change-ip failed: {exc}")
+            return False
+        message = str(result.get("message") or "").replace("\n", " ")[:80]
+        logger.info(f"[reviews] {product_id}: rotated exit IP ({message or 'ok'})")
+        time.sleep(ROTATE_WAIT_SECONDS)
+        return True
+
+    # ------------------------------------------------------------------
     # Review API
     # ------------------------------------------------------------------
 
     def _fetch_page(self, product_id: str, page_start: int) -> dict[str, Any]:
-        """Fetch one page; throttle/``code != 0`` gets a backoff, then blocks."""
+        """Fetch one page; verification gates renew, other refusals back off."""
         body = json.dumps(
             {
                 "product_id": product_id,
@@ -278,7 +345,9 @@ class ReviewScraper:
             }
         )
         reason = "unknown"
-        for attempt in range(1, self.max_retries + 1):
+        attempt = 0
+        renewals = 0
+        while True:
             self._guard_captcha(product_id)
             result = self.browser.run_js(
                 _FETCH_REVIEWS_JS,
@@ -296,6 +365,20 @@ class ReviewScraper:
             )
             if code == 0 and not throttled:
                 return payload
+            if code in VERIFICATION_CODES:
+                renewals += 1
+                reason = f"code {code}"
+                logger.warning(
+                    f"[reviews] {product_id} page {page_start}: {reason}; "
+                    f"renewing verification ({renewals}/{self.gate_cycles})"
+                )
+                if renewals <= self.gate_cycles and self._renew_gate(product_id):
+                    continue
+                raise ReviewsBlockedError(
+                    f"reviews for {product_id} page {page_start}: {reason} "
+                    f"after {renewals} renewal(s)"
+                )
+            attempt += 1
             reason = (
                 f"code {code}"
                 if code != 0
@@ -305,14 +388,12 @@ class ReviewScraper:
                 f"[reviews] {product_id} page {page_start} "
                 f"attempt {attempt}/{self.max_retries}: {reason}"
             )
-            if attempt < self.max_retries:
-                time.sleep(
-                    self.backoff_seconds * (RETRY_BACKOFF_FACTOR ** (attempt - 1))
+            if attempt >= self.max_retries:
+                raise ReviewsBlockedError(
+                    f"reviews for {product_id} page {page_start}: {reason} "
+                    f"after {attempt} attempt(s)"
                 )
-        raise ReviewsBlockedError(
-            f"reviews for {product_id} page {page_start}: {reason} "
-            f"after {self.max_retries} attempt(s)"
-        )
+            time.sleep(self.backoff_seconds * (RETRY_BACKOFF_FACTOR ** (attempt - 1)))
 
     def _payload_or_raise(self, product_id: str, result: Any) -> dict[str, Any]:
         if not isinstance(result, dict):

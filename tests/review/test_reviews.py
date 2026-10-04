@@ -28,6 +28,7 @@ class FakeBrowser:
     """Duck-typed CDPBrowser: queued API pages, a captcha flag, navigation log."""
 
     attached = False
+    cdp_port = 0
 
     def __init__(
         self,
@@ -156,33 +157,59 @@ def test_rerun_stops_at_the_time_watermark(tmp_path: Path) -> None:
     assert bundle["newest_review_time"] == 300
 
 
-def test_throttle_code_is_retried_and_then_blocks(tmp_path: Path) -> None:
+def test_hard_ban_blocks_without_a_renewal(tmp_path: Path) -> None:
     browser = FakeBrowser(
         current_url=build_product_url("111"),
         pages=[api_page([], code=100000) for _ in range(3)],
     )
     scraper = _scraper(browser, tmp_path)
 
-    with pytest.raises(ReviewsBlockedError, match="100000"):
+    with pytest.raises(ReviewsBlockedError, match="after 1 renewal"):
         scraper.scrape_all("111")
 
-    assert len(browser.review_calls()) == 3
+    assert len(browser.review_calls()) == 1  # no captcha, no change-ip URL
 
 
-def test_throttle_recovers_on_the_next_attempt(tmp_path: Path) -> None:
+def test_gate_recovers_when_the_renewal_succeeds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     browser = FakeBrowser(
         current_url=build_product_url("111"),
         pages=[
-            api_page([], code=100000),
+            api_page([], code=10000),
             api_page([review("a", 1)], has_more=False),
         ],
     )
     scraper = _scraper(browser, tmp_path)
+    monkeypatch.setattr(ReviewScraper, "_renew_gate", lambda self, product_id: True)
 
     bundle = scraper.scrape_all("111")
 
     assert bundle["fetched_reviews"] == 1
     assert len(browser.review_calls()) == 2
+
+
+def test_gate_cycle_cap_blocks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    browser = FakeBrowser(
+        current_url=build_product_url("111"),
+        pages=[api_page([], code=10000) for _ in range(5)],
+    )
+    scraper = ReviewScraper(
+        browser,  # type: ignore[arg-type]
+        data_dir=str(tmp_path),
+        partition=WEEK,
+        delay_min=0.0,
+        delay_max=0.0,
+        backoff_seconds=0.0,
+        page_timeout=5,
+        gate_cycles=2,
+    )
+    monkeypatch.setattr(ReviewScraper, "_renew_gate", lambda self, product_id: True)
+
+    with pytest.raises(ReviewsBlockedError, match="after 3 renewal"):
+        scraper.scrape_all("111")
+
+    assert len(browser.review_calls()) == 3  # two renewals, then the cap
 
 
 def test_empty_first_page_with_a_total_is_treated_as_a_throttle(tmp_path: Path) -> None:
@@ -248,3 +275,62 @@ def test_reviews_open_the_product_pdp_once(tmp_path: Path) -> None:
     scraper.scrape_all("111")
 
     assert browser.navigations == [build_product_url("111")]
+
+
+def test_renew_gate_solves_a_visible_captcha(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    browser = FakeBrowser(current_url=build_product_url("111"), captcha=True)
+
+    def fake_solve(browser: FakeBrowser, max_attempts: int) -> dict[str, Any]:
+        browser.captcha = False
+        return {"solved": True, "reason": "ok"}
+
+    monkeypatch.setattr("src.scraper.review.reviews.ensure_no_captcha", fake_solve)
+    scraper = _scraper(browser, tmp_path)
+
+    assert scraper._renew_gate("111") is True  # noqa: SLF001
+    assert browser.navigations == []  # the cheap path does not rotate
+
+
+def test_renew_gate_rotates_the_ip_when_no_captcha(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    browser = FakeBrowser(current_url=build_product_url("111"), captcha=False)
+    calls: list[tuple[str, int]] = []
+
+    def fake_change(url: str, *, live_port: int | None = None) -> dict[str, Any]:
+        calls.append((url, int(live_port or 0)))
+        browser.captcha = True  # the new IP gets its own challenge
+        return {"message": "rotated"}
+
+    def fake_solve(browser: FakeBrowser, max_attempts: int) -> dict[str, Any]:
+        browser.captcha = False
+        return {"solved": True, "reason": "ok"}
+
+    monkeypatch.setattr("src.scraper.review.reviews.change_ip", fake_change)
+    monkeypatch.setattr("src.scraper.review.reviews.ensure_no_captcha", fake_solve)
+    monkeypatch.setattr("src.scraper.review.reviews.ROTATE_WAIT_SECONDS", 0.0)
+    scraper = ReviewScraper(
+        browser,  # type: ignore[arg-type]
+        data_dir=str(tmp_path),
+        partition=WEEK,
+        delay_min=0.0,
+        delay_max=0.0,
+        backoff_seconds=0.0,
+        page_timeout=5,
+        change_ip_url="https://api.zingproxy.com/open/change-ip/test",
+    )
+
+    assert scraper._renew_gate("111") is True  # noqa: SLF001
+    assert calls == [("https://api.zingproxy.com/open/change-ip/test", 0)]
+    assert browser.navigations == [build_product_url("111")]
+
+
+def test_renew_gate_gives_up_without_a_change_url(
+    tmp_path: Path,
+) -> None:
+    browser = FakeBrowser(current_url=build_product_url("111"), captcha=False)
+    scraper = _scraper(browser, tmp_path)
+
+    assert scraper._renew_gate("111") is False  # noqa: SLF001

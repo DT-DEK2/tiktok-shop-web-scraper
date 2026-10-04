@@ -143,9 +143,16 @@ scrape_all(product_id)
      |   |     -> ensure_no_captcha once per page
      |   |     -> solve failed or captcha returned -> CaptchaDetectedError (stop batch)
      |   |
-     |   +- code != 0 (usually 100000 = throttle/soft-block)?
+     |   +- code 10000 / 100000 (verification gate)?
+     |   |     -> renew: solve a visible captcha, else rotate the exit IP
+     |   |        (PROXY_CHANGE_IP_URL), reopen the PDP, solve the new
+     |   |        challenge, retry the same page
+     |   |     -> renewal failed or REVIEW_GATE_CYCLES reached
+     |   |        -> ReviewsBlockedError (stop batch, rerun later)
+     |   |
+     |   +- any other code / empty first page with a total?
      |   |     -> backoff 5s -> 15s -> 45s, retry the same page
-     |   |     -> retries exhausted -> ReviewsBlockedError (stop batch, rerun later)
+     |   |     -> REVIEW_MAX_RETRIES exhausted -> ReviewsBlockedError
      |   |
      |   +- append product_reviews[] to collected, dedupe by review_id
      |   |
@@ -157,6 +164,25 @@ scrape_all(product_id)
           {scraped_at, total_reviews, fetched_reviews,
            reviews: [ newest first, deduped ]}
 ```
+
+### Verification gate and IP rotation (ADR-018)
+
+Measured live 2026-10-04:
+
+- a direct exit IP gets `code 100000` and no captcha (hard ban);
+- a ZingProxy exit gets the captcha; after the solve the API answers, and one
+  solve opens a window of about **five requests** (page_size 100 -> 500
+  reviews);
+- reopening the PDP on the same IP does not produce a second challenge, so the
+  window cannot be renewed without a new exit IP;
+- `open/change-ip/<key>` rotates the exit IP and the new IP gets its own
+  challenge.
+
+`_renew_gate` therefore tries the cheap path first (solve a visible captcha)
+and rotates only when TikTok offers no challenge (banned/exception), per
+`PROXY_CHANGE_IP_URL` and the owner policy. The rotation call borrows the live
+Chrome for the Cloudflare clearance (ADR-011), so the review job runs attached
+to a Chrome started with the proxy (`notebooks/login.ipynb`, `USE_PROXY=True`).
 
 ### Flow 3 - storage and merge
 
@@ -196,10 +222,14 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - `REVIEWS_XHR_JS`: XHR helper following `_FETCH_PDP_JS` (arguments =
   `[apiPath, body]`).
 - `ReviewScraper(browser, *, page_size=100, sort_rule=2, filter_type=1,
-  filter_value=6, delay_min, delay_max, captcha_attempts, max_pages=0)`:
+  filter_value=6, delay_min, delay_max, captcha_attempts, max_pages=0,
+  change_ip_url="", gate_cycles=30)`:
   - `scrape_all(product_id) -> dict`.
-  - `ReviewsBlockedError` for exhausted `code != 0` retries; reuse
-    `CaptchaDetectedError` and `LoginRequiredError` from `product.py`.
+  - `ReviewsBlockedError` when the verification gate cannot be renewed or the
+    non-gate retries are exhausted; reuse `CaptchaDetectedError` and
+    `LoginRequiredError` from `product.py`.
+  - `_renew_gate`: solve a visible captcha, else rotate the exit IP through
+    `change_ip` and solve the new challenge (ADR-018).
   - PDP tab management and captcha guard, same conventions as `ProductScraper`.
 
 ### `common/pipeline.py` and `common/storage.py`
@@ -210,9 +240,9 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - The `data/{file_type}/{task}/{date}/...` layout lives in `storage.py`
   (`raw_dir`/`raw_path`/`reviews_path`/`merge_dir`/`merge_part_path`/
   `merge_manifest_path`).
-- `run_scrape`: after the raw file is saved (or skipped), run the review step
-  when reviews are enabled; a review failure never discards the raw payload.
-  Captcha/login blocks stop the batch (`blocked=True`).
+- `run_scrape`: the review job collects reviews for every selected id; a review
+  failure never discards a raw payload. Captcha/login/gate blocks stop the
+  batch (`blocked=True`).
 - `ScrapeResult` gains `reviews_path`, `reviews_count`, `review_error`.
 - `merge.py` is generalized to run twice (product and review) through a
   `MergeDataset(task, r2_prefix)`; the R2 prefixes stay `product-detail` and
@@ -224,14 +254,16 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - `scrape --reviews-only` (review job): skips the product step for every id.
 - `scrape --reviews-max-pages N` (0 = all; useful for testing).
 - Settings: `review_page_size=100`, `review_delay_min=1.0`,
-  `review_delay_max=3.0`, `review_max_retries=3` (`REVIEWS_ENABLED` was
-  removed with ADR-017: the review job is explicit).
+  `review_delay_max=3.0`, `review_max_retries=3`, `review_gate_cycles=30`,
+  `proxy_change_ip_url` (empty disables rotation; `REVIEWS_ENABLED` was removed
+  with ADR-017).
 
 ### Tests (offline, `tmp_path`, never `data/`)
 
 - `tests/review/test_reviews.py` with a `FakeBrowser` (like `tests/product/test_product_fetch.py`):
   pagination stops on `has_more`; dedupe by `review_id`; watermark stop;
-  `code:100000` backoff/blocked; captcha guard; XHR JS receives `arguments`.
+  gate renewal paths (captcha, rotation with a mocked `change_ip`, cycle cap);
+  captcha guard; XHR JS receives `arguments`.
 - `tests/common/test_storage.py`: task-aware paths (`reviews_path`, `merge_dir`).
 - `tests/common/test_pipeline_reviews.py`: review-only flow and review block
   stops the batch.
@@ -242,9 +274,11 @@ about 3 minutes at 2s per page (plus backoff when 100000 appears).
 - `AGENTS.md` domain notes point here for the verified endpoint.
 - `README.md` documents the new commands and the data layout.
 - ADR: `docs/decisions/ADR-014-review-scraping.md` (background XHR,
-  newest-first, watermark, stop-on-block) and
+  newest-first, watermark, stop-on-block),
   `docs/decisions/ADR-017-separate-review-job.md` (the product scan is
-  product-only; reviews are an explicit job).
+  product-only; reviews are an explicit job) and
+  `docs/decisions/ADR-018-review-gate-rotation.md` (captcha windows + ZingProxy
+  rotation).
 
 ## Rollout
 

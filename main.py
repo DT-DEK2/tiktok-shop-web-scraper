@@ -245,6 +245,8 @@ def cmd_scrape(args: argparse.Namespace) -> int:
                 max_retries=settings.review_max_retries,
                 backoff_seconds=settings.review_backoff_seconds,
                 page_timeout=settings.page_timeout,
+                change_ip_url=settings.proxy_change_ip_url,
+                gate_cycles=settings.review_gate_cycles,
             )
         else:
             scraper = ProductScraper(

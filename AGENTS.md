@@ -130,6 +130,15 @@ uv run pre-commit run --all-files
   Do not guess endpoints. The Android sibling `DT-DEK2/tiktok_shop_app`
   (`docs/pdp_poc_report.md`, `core/capture/scope.py`) lists review/comment
   fragments, but they are app traffic: leads only.
+- Review verification gate (ADR-018): the review API answers `code 10000`
+  (soft) or `100000` (hard ban) on a direct IP, while a proxy exit gets a
+  captcha whose solve opens a window of about five requests (500 reviews at
+  `page_size=100`). `ReviewScraper._renew_gate` solves a visible captcha first
+  and otherwise rotates the exit IP through `PROXY_CHANGE_IP_URL` (the call
+  borrows the live Chrome for the Cloudflare clearance), reopens the PDP and
+  solves the new challenge; `REVIEW_GATE_CYCLES` caps renewals per page. The
+  review job runs attached to a proxy-backed live Chrome (notebook,
+  `USE_PROXY=True`).
 - Captcha: `#captcha-verify-image`. `src/scraper/common/captcha.py` (ADR-010) solves the
   puzzle/rotate once per page over CDP (`CAPTCHA_MAX_ATTEMPTS`, 0 disables); if the
   solve fails, `CaptchaDetectedError` stops the batch on purpose - a burst deepens
